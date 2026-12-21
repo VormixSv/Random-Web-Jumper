@@ -1,0 +1,35 @@
+{
+  "manifest_version": 2,
+  "name": "Random Web Jumper",
+  "version": "3.3",
+  "description": "Explore random websites: domain generator, live SSL stream, IP scanner, Wayback Machine, and Deep Jump",
+  "icons": {
+    "48": "icon.svg",
+    "96": "icon.svg"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "random-web-jumper@vormixsv.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "permissions": [
+    "<all_urls>",
+    "storage",
+    "contextMenus"
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "browser_action": {
+    "default_icon": "icon.svg",
+    "default_title": "Jump to a random website (Right-click for settings)"
+  },
+  "background": {
+    "scripts": ["background.js"]
+  }
+}

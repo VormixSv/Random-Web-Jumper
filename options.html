@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Random Web Jumper — Settings</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f0f12;
+      --surface: #1c1c21;
+      --inset: #131317;
+      --field: #111115;
+      --border: #2e2e36;
+      --border-strong: #3f3f46;
+      --text: #f4f4f5;
+      --text-soft: #d4d4d8;
+      --muted: #a1a1aa;
+      --muted-dim: #71717a;
+      --accent: #6366f1;
+      --accent-light: #818cf8;
+      --accent-heading: #a5b4fc;
+      --accent-bg: #1e1e2e;
+      --btn: #27272a;
+      --danger-border: #7f1d1d;
+      --danger-text: #fca5a5;
+      --danger-icon: #f87171;
+      --toast-bg: #14532d;
+      --toast-text: #bbf7d0;
+      --toast-err-bg: #7f1d1d;
+      --toast-err-text: #fecaca;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 28px 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      line-height: 1.45;
+    }
+
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      display: grid;
+      gap: 18px;
+    }
+
+    .header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .version-badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--btn);
+      border: 1px solid var(--border-strong);
+      color: var(--accent-heading);
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+    }
+
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 1.05rem;
+      color: var(--accent-heading);
+    }
+
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+
+    .val {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--accent-light);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    select, input[type="text"] {
+      background: var(--field);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.92rem;
+    }
+
+    select { width: 100%; }
+
+    .lang-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .lang-bar select {
+      width: auto;
+      min-width: 170px;
+    }
+
+    .radio-group {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+    }
+
+    .radio-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 10px 12px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+
+    .radio-card:has(input:checked) {
+      border-color: var(--accent);
+      background: var(--accent-bg);
+    }
+
+    .radio-card small {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
+
+    .desc {
+      margin-top: 10px;
+      padding: 10px 12px;
+      background: var(--inset);
+      color: var(--text-soft);
+      border-radius: 8px;
+      font-size: 0.88rem;
+    }
+
+    .field { margin-top: 14px; }
+
+    .field-label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 0.9rem;
+    }
+
+    .toggles {
+      display: grid;
+      gap: 10px;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      cursor: pointer;
+      font-size: 0.93rem;
+    }
+
+    .check-row input {
+      margin-top: 3px;
+      accent-color: var(--accent);
+    }
+
+    .check-row small {
+      display: block;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+
+    .inline-sub {
+      margin-left: 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.88rem;
+      color: var(--text-soft);
+    }
+
+    .inline-sub select {
+      width: auto;
+      padding: 5px 8px;
+      font-size: 0.86rem;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .stat-box {
+      background: var(--inset);
+      border-radius: 10px;
+      padding: 12px;
+      text-align: center;
+    }
+
+    .stat-num {
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .stat-label {
+      margin-top: 4px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .actions { margin-top: 14px; }
+
+    button {
+      background: var(--btn);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    button:hover { background: var(--border-strong); }
+
+    button.danger {
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    button.danger:hover {
+      background: var(--danger-border);
+      color: #fff;
+    }
+
+    .ban-input-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .ban-input-row input { flex: 1; }
+
+    .ban-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 150px;
+      overflow-y: auto;
+    }
+
+    .ban-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      background: var(--btn);
+      border-radius: 6px;
+      font-size: 0.82rem;
+    }
+
+    .ban-chip button {
+      background: none;
+      border: 0;
+      padding: 0 2px;
+      color: var(--danger-icon);
+      font-weight: 700;
+      font-size: 0.95rem;
+      line-height: 1;
+    }
+
+    .ban-chip button:hover {
+      background: none;
+      color: #fff;
+    }
+
+    .status-bar {
+      position: fixed;
+      bottom: 16px;
+      right: 20px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--toast-bg);
+      color: var(--toast-text);
+      font-size: 0.85rem;
+      opacity: 0;
+      transition: opacity 0.2s;
+      pointer-events: none;
+    }
+
+    .status-bar.show { opacity: 1; }
+    .status-bar.error { background: var(--toast-err-bg); color: var(--toast-err-text); }
+    .muted { color: var(--muted-dim); font-size: 0.85rem; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header-row">
+      <h1 data-i18n="headerTitle">Random Web Jumper — Settings</h1>
+      <span class="version-badge" id="versionBadge">v3.3</span>
+    </div>
+
+    <div class="card">
+      <h2 data-i18n="secLanguage">Language</h2>
+      <div class="lang-bar">
+        <label for="uiLangSelect" data-i18n="uiLangLabel">Interface language:</label>
+        <select id="uiLangSelect"></select>
+        <button id="downloadTemplateBtn" data-i18n="downloadTemplateBtn">Download template (en.json)</button>
+        <button id="importLangBtn" data-i18n="importLangBtn">Load custom .json</button>
+        <button id="removeCustomLangBtn" class="danger hidden" data-i18n="removeCustomLangBtn">Remove custom</button>
+        <input id="importLangInput" class="hidden" type="file" accept=".json,application/json">
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 data-i18n="secSource">1. Where to find sites</h2>
+      <div class="radio-group">
+        <label class="radio-card">
+          <input type="radio" name="sourceMode" value="generator">
+          <div>
+            <strong data-i18n="srcGeneratorTitle">Domain Generator</strong>
+            <small data-i18n="srcGeneratorDesc">Words, syllables, and random characters with a slider</small>
+          </div>
+        </label>
+        <label class="radio-card">
+          <input type="radio" name="sourceMode" value="ssl">
+          <div>
+            <strong data-i18n="srcSslTitle">Live SSL Stream</strong>
+            <small data-i18n="srcSslDesc">Real domains getting SSL certificates right now</small>
+          </div>
+        </label>
+        <label class="radio-card">
+          <input type="radio" name="sourceMode" value="ip">
+          <div>
+            <strong data-i18n="srcIpTitle">Random IP Scanner</strong>
+            <small data-i18n="srcIpDesc">Direct scan of public IPv4 addresses (HTTP/HTTPS)</small>
+          </div>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 data-i18n="secRandom">2. Randomness & Region</h2>
+      <div class="row">
+        <label for="slider"><strong data-i18n="chaosLabel">Chaos level (for Generator):</strong></label>
+        <span class="val" id="valText">50%</span>
+      </div>
+      <input id="slider" type="range" min="1" max="100" value="50">
+      <div class="desc" id="descText"></div>
+
+      <div class="field">
+        <label class="field-label" for="regionSelect">
+          <strong data-i18n="regionLabel">Region / domain filter (for Generator and SSL stream):</strong>
+        </label>
+        <select id="regionSelect">
+          <option value="all" data-i18n="regAll">Whole World (80+ zones)</option>
+          <option value="classic" data-i18n="regClassic">Classic (.com, .org, .net, .io, .dev, .app)</option>
+          <option value="europe" data-i18n="regEurope">Europe (.de, .uk, .fr, .nl, .ch, .se, .pl, .it, .es...)</option>
+          <option value="cis" data-i18n="regCis">CIS & nearby (.ru, .su, .ua, .by, .kz, .am, .ge...)</option>
+          <option value="asia" data-i18n="regAsia">Asia (.jp, .kr, .cn, .tw, .sg, .in, .th, .vn...)</option>
+          <option value="americas" data-i18n="regAmericas">Americas & Oceania (.us, .ca, .br, .mx, .ar, .au, .nz)</option>
+          <option value="exotic" data-i18n="regExotic">Exotic & niche (.tv, .gg, .ai, .to, .ly, .is, .xyz, .art)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 data-i18n="secBehavior">3. Behavior & Modes</h2>
+      <div class="toggles">
+        <label class="check-row">
+          <input id="openInCurrentTab" type="checkbox">
+          <div>
+            <strong data-i18n="optCurrentTab">Open site in current tab</strong>
+            <small data-i18n="optCurrentTabDesc">If off, opens in a new tab every time</small>
+          </div>
+        </label>
+
+        <label class="check-row">
+          <input id="googleTranslate" type="checkbox">
+          <div>
+            <strong data-i18n="optTranslate">Auto-open with Google Translate</strong>
+            <small data-i18n="optTranslateDesc">Opens the site through Google Translate proxy (translate.goog)</small>
+          </div>
+        </label>
+        <div class="inline-sub">
+          <label for="translateLang" data-i18n="translateLangLabel">Translate to:</label>
+          <select id="translateLang">
+            <option value="en" data-i18n="langEn">English (en)</option>
+            <option value="ru" data-i18n="langRu">Russian (ru)</option>
+            <option value="es" data-i18n="langEs">Spanish (es)</option>
+            <option value="de" data-i18n="langDe">German (de)</option>
+            <option value="fr" data-i18n="langFr">French (fr)</option>
+            <option value="uk" data-i18n="langUk">Ukrainian (uk)</option>
+            <option value="ja" data-i18n="langJa">Japanese (ja)</option>
+          </select>
+        </div>
+
+        <label class="check-row">
+          <input id="preloadEnabled" type="checkbox">
+          <div>
+            <strong data-i18n="optPreload">Instant Jump (background preload)</strong>
+            <small data-i18n="optPreloadDesc">Finds the next live site in the background so your next click opens instantly</small>
+          </div>
+        </label>
+
+        <label class="check-row">
+          <input id="noRepeats" type="checkbox">
+          <div>
+            <strong data-i18n="optNoRepeats">No repeats (Unique URLs)</strong>
+            <small>
+              <span data-i18n="optNoRepeatsDescPrefix">Remembers visited pages (</span><span id="visitedCount">0</span><span data-i18n="optNoRepeatsDescSuffix"> saved) and skips opening the exact same URL twice</span>
+            </small>
+          </div>
+        </label>
+
+        <label class="check-row">
+          <input id="deepJump" type="checkbox">
+          <div>
+            <strong data-i18n="optDeepJump">Deep Jump — random inner page</strong>
+            <small data-i18n="optDeepJumpDesc">Picks a random internal link on the site instead of just the home page</small>
+          </div>
+        </label>
+
+        <label class="check-row">
+          <input id="timeMachine" type="checkbox">
+          <div>
+            <strong data-i18n="optTimeMachine">Time Machine (Wayback Machine)</strong>
+            <small data-i18n="optTimeMachineDesc">Checks web.archive.org (1998–2015) and opens old archived websites</small>
+          </div>
+        </label>
+
+        <label class="check-row">
+          <input id="uncensored" type="checkbox">
+          <div>
+            <strong data-i18n="optUncensored">Uncensored</strong>
+            <small data-i18n="optUncensoredDesc">If on, turns off the word filter for 18+, casinos, and gambling</small>
+          </div>
+        </label>
+      </div>
+
+      <div class="btn-row actions">
+        <button id="resetVisitedBtn" data-i18n="btnResetVisited">Clear visited history</button>
+        <button id="resetAllBtn" class="danger" data-i18n="btnResetAll">Reset all settings to default</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 data-i18n="secStats">4. Explorer Stats</h2>
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-num" id="statChecked">0</div>
+          <div class="stat-label" data-i18n="statChecked">Addresses checked</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-num" id="statFound">0</div>
+          <div class="stat-label" data-i18n="statFound">Live sites found</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-num" id="statJumps">0</div>
+          <div class="stat-label" data-i18n="statJumps">Total jumps</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-num" id="statStreak">0</div>
+          <div class="stat-label" data-i18n="statStreak">Longest empty streak</div>
+        </div>
+      </div>
+      <button id="resetStatsBtn" data-i18n="btnResetStats">Reset stats</button>
+    </div>
+
+    <div class="card">
+      <h2 data-i18n="secBan">5. Banned Domains</h2>
+      <div class="ban-input-row">
+        <input id="banInput" type="text" data-i18n-placeholder="banPlaceholder" placeholder="Example: badsite.com or 1.2.3.4">
+        <button id="addBanBtn" data-i18n="btnBan">Ban</button>
+        <button id="clearBanBtn" class="danger" data-i18n="btnClearBan">Clear all</button>
+      </div>
+      <div class="ban-list" id="banList"></div>
+    </div>
+  </div>
+
+  <div class="status-bar" id="statusBar">Saved</div>
+  <script src="options.js"></script>
+</body>
+</html>
