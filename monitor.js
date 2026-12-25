@@ -9,6 +9,16 @@ let port = null;
 let disconnected = false;
 let currentState = { active: false };
 let activeTimer = null;
+let toastTimer = null;
+
+function showToast(text, isError = false) {
+  const bar = $("statusBar");
+  bar.textContent = text;
+  bar.classList.toggle("error", isError);
+  bar.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => bar.classList.remove("show"), 1800);
+}
 
 async function fetchJson(path) {
   const res = await fetch(browser.runtime.getURL(path));
@@ -65,6 +75,71 @@ function formatTime(ts) {
   const ss = String(d.getSeconds()).padStart(2, "0");
   const ms = String(d.getMilliseconds()).padStart(3, "0");
   return `${hh}:${mm}:${ss}.${ms}`;
+}
+
+function formatFileStamp(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_` +
+    `${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`
+  );
+}
+
+function getVisibleLogRows() {
+  const showAborted = $("showAborted").checked;
+  return [...$("logBox").querySelectorAll(".log-row")].filter(
+    (row) => showAborted || !row.classList.contains("log-aborted")
+  );
+}
+
+function buildLogText() {
+  const lines = [
+    `Random Web Jumper v${browser.runtime.getManifest().version} — Live Search Log`,
+    `Exported: ${new Date().toISOString()}`,
+    `State: ${$("stateText").textContent} | Mode: ${$("modeVal").textContent} | Progress: ${$("progressVal").textContent} | Preload: ${$("preloadVal").textContent || "-"}`
+  ];
+
+  if (activeProbes.size > 0) {
+    const now = Date.now();
+    lines.push(`Active probes (${activeProbes.size}):`);
+    for (const item of activeProbes.values()) {
+      lines.push(`  - ${item.label} (${Math.max(0, now - item.startedAt)} ms)`);
+    }
+  }
+
+  lines.push("");
+
+  for (const row of getVisibleLogRows()) {
+    const t = row.querySelector(".log-time")?.textContent || "";
+    const tag = row.querySelector(".tag")?.textContent || "";
+    const msg = row.querySelector(".log-msg")?.textContent || "";
+    lines.push(`[${t}] [${tag}] ${msg}`);
+  }
+
+  return lines.join("\n");
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 function renderState(state) {
@@ -166,6 +241,9 @@ function describeReason(reason, detail) {
     case "too-short": return fmt("monReasonTooShort", "Too short ({detail} chars)", { detail });
     case "not-html": return strings.monReasonNotHtml || "Missing HTML tags";
     case "parked": return strings.monReasonParked || "Parked / for-sale page";
+    case "redirect-stub": return strings.monReasonRedirectStub || "Redirect stub page";
+    case "empty-page": return strings.monReasonEmptyPage || "Empty page";
+    case "cloudflare": return strings.monReasonCloudflare || "Cloudflare captcha";
     case "nsfw": return strings.monReasonNsfw || "Filtered 18+ / casino content";
     case "visited": return strings.monReasonVisited || "Already visited";
     case "aborted": return strings.monReasonAborted || "Cancelled (winner found)";
@@ -177,7 +255,7 @@ function describeReason(reason, detail) {
 
 function makeLink(url) {
   const a = document.createElement("a");
-  a.href = url;
+  a.href = /^https?:\/\//i.test(url) ? url : "#";
   a.target = "_blank";
   a.rel = "noopener noreferrer";
   a.textContent = url;
@@ -198,26 +276,44 @@ function buildLogEntry(ev) {
         ev.deepJump ? "Deep" : "",
         ev.timeMachine ? "Wayback" : "",
         ev.uncensored ? "Uncensored" : "",
+        ev.allowCloudflare ? "CF" : "",
         ev.devMode ? "Dev" : ""
       ].filter(Boolean).join(", ");
       const base = fmt("monEvSearchStart", "Search started");
       msg.textContent = `${base} [${ev.mode} / ${ev.region}${flags ? ` · ${flags}` : ""}]`;
       break;
     }
+    case "search-retry":
+      tag = "RETRY";
+      tagClass = "tag-warn";
+      msg.textContent = fmt("monEvSearchRetry", "No site found — retrying (attempt #{attempt})...", ev);
+      break;
     case "batch-start":
       tag = "BATCH";
-      msg.textContent = fmt("monEvBatchStart", "Batch #{batch} ({count} targets)", ev);
+      msg.textContent = ev.waitMs
+        ? fmt("monEvBatchStartWait", "Batch #{batch} ({count} targets, wait up to {waitMs} ms)", ev)
+        : fmt("monEvBatchStart", "Batch #{batch} ({count} targets)", ev);
+      break;
+    case "batch-grace":
+      tag = "WAIT";
+      tagClass = "tag-info";
+      msg.append(fmt("monEvBatchGrace", "1st site found — waiting {graceMs} ms for more: ", ev), makeLink(ev.firstUrl));
       break;
     case "batch-miss":
       tag = "MISS";
       tagClass = "tag-warn";
       msg.textContent = fmt("monEvBatchMiss", "Batch #{batch} finished with no live site", ev);
       break;
-    case "search-win":
+    case "search-win": {
       tag = "WIN";
       tagClass = "tag-ok";
-      msg.append(fmt("monEvSearchWin", "Winner found after {checked} checks", ev) + ": ", makeLink(ev.url));
+      const label = ev.candidatesCount > 1
+        ? fmt("monEvSearchWinPool", "Winner chosen (1 of {candidatesCount}, {checked} checked)", ev)
+        : fmt("monEvSearchWin", "Winner found after {checked} checks", ev);
+      const cfNote = ev.cfChallenge ? " [CF]" : "";
+      msg.append(`${label}${cfNote}: `, makeLink(ev.url));
       break;
+    }
     case "search-empty":
       tag = ev.aborted ? "ABORT" : "EMPTY";
       tagClass = ev.aborted ? "tag-muted" : "tag-err";
@@ -234,19 +330,25 @@ function buildLogEntry(ev) {
       tag = "SSL";
       msg.textContent = strings.monEvSslStart || "Fetching CT logs list...";
       break;
-    case "ssl-log-query":
+    case "ssl-log-query": {
       tag = "SSL";
-      msg.textContent = `${strings.monEvSslQuery || "Querying CT log"}: ${ev.logUrl}`;
+      const kind = ev.logType === "tiled" ? "[TILE] " : ev.logType === "rfc6962" ? "[RFC] " : "";
+      msg.textContent = `${strings.monEvSslQuery || "Querying CT log"}: ${kind}${ev.logUrl}`;
       break;
-    case "ssl-log-entries":
+    }
+    case "ssl-log-entries": {
       tag = "SSL";
-      msg.textContent = `${ev.logUrl} — ${fmt("monEvSslEntries", "Got entries [{start}..{end}], pool: {poolSize}", ev)}`;
+      const kind = ev.logType === "tiled" ? "[TILE] " : ev.logType === "rfc6962" ? "[RFC] " : "";
+      msg.textContent = `${kind}${ev.logUrl} — ${fmt("monEvSslEntries", "Got entries [{start}..{end}], pool: {poolSize}", ev)}`;
       break;
-    case "ssl-log-error":
+    }
+    case "ssl-log-error": {
       tag = "SSL";
       tagClass = "tag-warn";
-      msg.textContent = `${strings.monEvSslError || "CT log unavailable"}: ${ev.logUrl}`;
+      const kind = ev.logType === "tiled" ? "[TILE] " : ev.logType === "rfc6962" ? "[RFC] " : "";
+      msg.textContent = `${strings.monEvSslError || "CT log unavailable"}: ${kind}${ev.logUrl}`;
       break;
+    }
     case "ssl-pool-ready":
       tag = "SSL";
       tagClass = ev.count ? "tag-ok" : "tag-warn";
@@ -259,10 +361,20 @@ function buildLogEntry(ev) {
       break;
     case "probe-start":
       return null;
+    case "probe-redirect":
+      tag = "REDIR";
+      tagClass = "tag-info";
+      msg.append(`${ev.fromUrl} → `, makeLink(ev.nextUrl));
+      break;
     case "probe-ok":
-      tag = "OK";
-      tagClass = "tag-ok";
-      msg.append(makeLink(ev.destUrl || ev.url), ` — ${fmt("monEvProbeOk", "Live HTML ({bytes} chars, {ms} ms)", ev)}`);
+      tag = ev.cfChallenge ? "CF" : "OK";
+      tagClass = ev.cfChallenge ? "tag-warn" : "tag-ok";
+      msg.append(
+        makeLink(ev.destUrl || ev.url),
+        ` — ${ev.cfChallenge
+          ? fmt("monEvProbeCf", "Cloudflare captcha ({bytes} chars, {ms} ms)", ev)
+          : fmt("monEvProbeOk", "Live HTML ({bytes} chars, {ms} ms)", ev)}`
+      );
       break;
     case "probe-deep":
       tag = "DEEP";
@@ -305,7 +417,7 @@ function buildLogEntry(ev) {
     case "preload-ready":
       tag = "PRELOAD";
       tagClass = "tag-ok";
-      msg.append(`${strings.monEvPreloadReady || "Preload ready"}: `, makeLink(ev.url));
+      msg.append(`${strings.monEvPreloadReady || "Preload ready"}${ev.cfChallenge ? " [CF]" : ""}: `, makeLink(ev.url));
       break;
     case "preload-end":
       tag = "PRELOAD";
@@ -335,6 +447,11 @@ function buildLogEntry(ev) {
       tag = "JUMP";
       tagClass = "tag-ok";
       msg.append(`${strings.monEvJumpOpened || "Opened site"}: `, makeLink(ev.url));
+      break;
+    case "jump-back":
+      tag = "BACK";
+      tagClass = "tag-info";
+      msg.append(`${strings.monEvJumpBack || "Returned to previous site"}: `, makeLink(ev.url));
       break;
     case "jump-failed":
       tag = "JUMP";
@@ -498,6 +615,35 @@ $("settingsBtn").addEventListener("click", () => {
 
 $("showAborted").addEventListener("change", (e) => {
   $("logBox").classList.toggle("hide-aborted", !e.target.checked);
+});
+
+$("copyLogBtn").addEventListener("click", async () => {
+  if (!getVisibleLogRows().length && !activeProbes.size) {
+    showToast(strings.msgLogEmptyExport || "Log is empty", true);
+    return;
+  }
+  const ok = await copyText(buildLogText());
+  showToast(
+    ok ? (strings.msgLogCopied || "Log copied ✓") : (strings.msgLogCopyError || "Failed to copy log"),
+    !ok
+  );
+});
+
+$("downloadLogBtn").addEventListener("click", () => {
+  if (!getVisibleLogRows().length && !activeProbes.size) {
+    showToast(strings.msgLogEmptyExport || "Log is empty", true);
+    return;
+  }
+  const blob = new Blob([buildLogText()], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `random-web-jumper-${formatFileStamp(new Date())}.log`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(strings.msgLogDownloaded || "Log file downloaded ✓");
 });
 
 browser.storage.onChanged.addListener(async (changes) => {

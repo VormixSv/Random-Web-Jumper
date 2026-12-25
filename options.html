@@ -94,6 +94,12 @@
       color: #fff;
     }
 
+    button.mini {
+      padding: 4px 9px;
+      font-size: 0.78rem;
+      border-radius: 6px;
+    }
+
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -208,6 +214,72 @@
       display: block;
       margin-bottom: 6px;
       font-size: 0.9rem;
+    }
+
+    .subregion-box {
+      margin-top: 12px;
+      padding: 12px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    .subregion-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .subregion-title {
+      font-size: 0.85rem;
+      color: var(--text-soft);
+      font-weight: 600;
+    }
+
+    .subregion-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .subregion-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .zone-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 9px;
+      background: var(--field);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 0.83rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text-soft);
+      user-select: none;
+    }
+
+    .zone-chip:has(input:checked) {
+      border-color: var(--accent);
+      background: var(--accent-bg);
+      color: var(--text);
+    }
+
+    .zone-chip input {
+      margin: 0;
+      accent-color: var(--accent);
+    }
+
+    .subregion-warn {
+      margin-top: 8px;
+      font-size: 0.8rem;
+      color: var(--danger-text);
     }
 
     .toggles {
@@ -529,6 +601,18 @@
           <option value="americas" data-i18n="regAmericas">Americas & Oceania (.us, .ca, .br, .mx, .ar, .au, .nz)</option>
           <option value="exotic" data-i18n="regExotic">Exotic & niche (.tv, .gg, .ai, .to, .ly, .is, .xyz, .art)</option>
         </select>
+
+        <div class="subregion-box hidden" id="subregionBox">
+          <div class="subregion-head">
+            <span class="subregion-title" data-i18n="subregionTitle">Allowed zones in selected region:</span>
+            <div class="subregion-actions">
+              <button id="subregionAllBtn" class="mini" type="button" data-i18n="subregionAllBtn">Select all</button>
+              <button id="subregionNoneBtn" class="mini" type="button" data-i18n="subregionNoneBtn">Clear</button>
+            </div>
+          </div>
+          <div class="subregion-grid" id="subregionGrid"></div>
+          <div class="subregion-warn hidden" id="subregionWarn" data-i18n="subregionWarn">No zones selected — all zones of this region will be used.</div>
+        </div>
       </div>
     </div>
 
@@ -606,6 +690,30 @@
         </label>
 
         <label class="check-row">
+          <input id="allowCloudflare" type="checkbox">
+          <div>
+            <strong data-i18n="optAllowCloudflare">Allow Cloudflare captcha pages</strong>
+            <small data-i18n="optAllowCloudflareDesc">Allows opening sites protected by Cloudflare verification so you can pass the checkbox manually</small>
+          </div>
+        </label>
+
+        <label class="check-row">
+          <input id="filterRedirects" type="checkbox">
+          <div>
+            <strong data-i18n="optFilterRedirects">Filter "Redirecting..." pages</strong>
+            <small data-i18n="optFilterRedirectsDesc">Skips stub pages stuck on "Redirecting..." when no valid target URL can be resolved</small>
+          </div>
+        </label>
+
+        <label class="check-row">
+          <input id="retryUntilFound" type="checkbox">
+          <div>
+            <strong data-i18n="optRetryUntilFound">Keep searching until a site is found</strong>
+            <small data-i18n="optRetryUntilFoundDesc">Automatically retries on empty searches without extra clicks. Click the extension icon again (or Stop in Monitor) to cancel.</small>
+          </div>
+        </label>
+
+        <label class="check-row">
           <input id="devMode" type="checkbox">
           <div>
             <strong data-i18n="optDevMode">Developer mode (advanced limits & timeouts)</strong>
@@ -662,6 +770,32 @@
       </div>
 
       <div class="dev-section">
+        <h3 data-i18n="devGroupRace">Race & Candidate Selection</h3>
+        <div class="dev-grid">
+          <div class="dev-field">
+            <label for="dev_jumpGraceMinMs" data-i18n="devJumpGraceMin">Normal click extra wait min (ms)</label>
+            <input id="dev_jumpGraceMinMs" type="number" min="0" max="15000" step="50">
+          </div>
+          <div class="dev-field">
+            <label for="dev_jumpGraceMaxMs" data-i18n="devJumpGraceMax">Normal click extra wait max (ms)</label>
+            <input id="dev_jumpGraceMaxMs" type="number" min="0" max="15000" step="50">
+          </div>
+          <div class="dev-field">
+            <label for="dev_jumpMaxCandidates" data-i18n="devJumpMaxCandidates">Normal click max candidates</label>
+            <input id="dev_jumpMaxCandidates" type="number" min="1" max="60">
+          </div>
+          <div class="dev-field">
+            <label for="dev_preloadTimeoutMinMs" data-i18n="devPreloadTimeoutMin">Preload batch timeout min (ms)</label>
+            <input id="dev_preloadTimeoutMinMs" type="number" min="500" max="30000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_preloadTimeoutMaxMs" data-i18n="devPreloadTimeoutMax">Preload batch timeout max (ms)</label>
+            <input id="dev_preloadTimeoutMaxMs" type="number" min="500" max="30000" step="100">
+          </div>
+        </div>
+      </div>
+
+      <div class="dev-section">
         <h3 data-i18n="devGroupBatches">Concurrency & Search Limits</h3>
         <div class="dev-grid">
           <div class="dev-field">
@@ -701,8 +835,8 @@
             <input id="dev_sslEntriesPerLog" type="number" min="5" max="256">
           </div>
           <div class="dev-field">
-            <label for="dev_sslMaxOffset" data-i18n="devSslMaxOffset">SSL max log offset</label>
-            <input id="dev_sslMaxOffset" type="number" min="50" max="5000000" step="100">
+            <label for="dev_sslMaxOffset" data-i18n="devSslMaxOffset">SSL max log offset (0 = entire tree)</label>
+            <input id="dev_sslMaxOffset" type="number" min="0" max="50000000" step="100">
           </div>
         </div>
       </div>

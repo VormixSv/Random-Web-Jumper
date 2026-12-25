@@ -6,6 +6,11 @@ const DEV_DEFAULTS = {
   cdxTimeoutMs: 4500,
   ctSthTimeoutMs: 2500,
   ctEntriesTimeoutMs: 3500,
+  jumpGraceMinMs: 400,
+  jumpGraceMaxMs: 900,
+  jumpMaxCandidates: 5,
+  preloadTimeoutMinMs: 2500,
+  preloadTimeoutMaxMs: 5500,
   genBatchSize: 10,
   genMaxBatches: 14,
   genHttpFallback: false,
@@ -18,7 +23,7 @@ const DEV_DEFAULTS = {
   sslMaxLogs: 6,
   sslTargetCount: 15,
   sslEntriesPerLog: 30,
-  sslMaxOffset: 20000,
+  sslMaxOffset: 0,
   minHtmlLength: 400,
   htmlReadLimit: 16384,
   deepReadLimit: 49152,
@@ -41,6 +46,7 @@ const DEFAULTS = {
   sourceMode: "ssl",
   randomness: 50,
   region: "all",
+  regionZones: {},
   openInCurrentTab: true,
   googleTranslate: false,
   translateLang: "en",
@@ -49,10 +55,14 @@ const DEFAULTS = {
   deepJump: false,
   timeMachine: false,
   uncensored: false,
+  allowCloudflare: true,
+  filterRedirects: true,
+  retryUntilFound: false,
   devMode: false,
   devOptions: { ...DEV_DEFAULTS },
   visitedDomains: [],
   bannedDomains: [],
+  jumpHistory: [],
   stats: {
     totalChecked: 0,
     totalFound: 0,
@@ -168,6 +178,17 @@ const PARKED_PHRASES = [
   "домен продается", "домен продаётся", "купить домен", "сайт находится в разработке"
 ];
 
+const REDIRECT_TITLE_RE = /^(?:redirect(?:ing)?|forwarding|please\s+wait|one\s+moment|just\s+a\s+moment|переадресация|перенаправление)[\s.…!]*$/i;
+const REDIRECT_BODY_RE = /\b(?:redirecting|you are being redirected|you will be redirected|please wait while we redirect|click here if(?: you are)? not redirected)\b/i;
+const META_REFRESH_RE = /<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/i;
+const JS_REDIRECT_RE = /(?:window\.|self\.|top\.|document\.)?location(?:\.href|\.replace|\.assign)?\s*[=(]/i;
+const META_REFRESH_URL_RE = /<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["'][^"']*?\burl\s*=\s*(?:"([^"]+)"|'([^']+)'|([^"'\s;>]+))/i;
+const META_REFRESH_URL_REV_RE = /<meta\b[^>]*content\s*=\s*["'][^"']*?\burl\s*=\s*(?:"([^"]+)"|'([^']+)'|([^"'\s;>]+))[^>]*http-equiv\s*=\s*["']?refresh["']?/i;
+const JS_REDIRECT_URL_RE = /(?:window\.|self\.|top\.|document\.)?location(?:\.href|\.replace|\.assign)?\s*(?:=|\()\s*(["'])([^"'\s<>]+)\1/i;
+
+const CF_CHALLENGE_HTML_RE = /\/cdn-cgi\/challenge-platform\/|_cf_chl_opt\b|cf-browser-verification|id=["']challenge-running["']|id=["']challenge-form["']/i;
+const CF_HARD_BLOCK_RE = /sorry,\s*you have been blocked|cf-error-details|error\s*10(?:15|20)|unable to access/i;
+
 const NSFW_HOST_RE = /(porn|xxx|sex|hentai|xnxx|xvideos|xhamster|redtube|youporn|onlyfans|chaturbate|stripchat|camsoda|erotic|escort|casino|betting|gambling|sportsbook|bet365|betway|pokerstars|bovada|1xbet|vulkan|javhd|putaria|ficken)/i;
 
 const NSFW_WORD_RE = /(?<!\p{L})(?:porn|porno|pornograf[ií]a|pornographie|xxx|hentai|nsfw|erotica|escort|chaturbate|onlyfans|online casino|gambling|sportsbook|apuestas deportivas|casino en l[ií]nea|juegos de azar|videos porno|sexo gratis|apostas esportivas|cassino online|paris sportifs|jeux d'argent|gl[uü]cksspiel|sportwetten|scommesse sportive|kasyno online|zak[lł]ady bukmacherskie|canl[iı] bahis|bahis sitesi|порно|казино онлайн|онлайн казино|ставки на спорт|افلام سكس|مواقع اباحية|كازينو اون لاين)(?!\p{L})/iu;
@@ -175,6 +196,7 @@ const NSFW_WORD_RE = /(?<!\p{L})(?:porn|porno|pornograf[ií]a|pornographie|xxx|h
 const NSFW_CJK_RE = /アダルトビデオ|エロ動画|無修正|オンラインカジノ|裏ビデオ|AV女優|風俗案内|成人视频|色情网站|在线赌场|网上赌博|博彩平台|성인사이트|야동|온라인카지노|스포츠토토|음란물/i;
 
 const MENU_ITEMS = [
+  ["jump-back", "menuBack"],
   ["translate-current", "menuTranslate"],
   ["ban-and-jump", "menuBan"],
   ["open-monitor", "menuMonitor"],
@@ -182,17 +204,21 @@ const MENU_ITEMS = [
 ];
 
 const PRELOAD_RESET_KEYS = new Set([
-  "sourceMode", "randomness", "region", "preloadEnabled",
-  "noRepeats", "deepJump", "timeMachine", "uncensored", "bannedDomains",
-  "devMode", "devOptions"
+  "sourceMode", "randomness", "region", "regionZones", "preloadEnabled",
+  "noRepeats", "deepJump", "timeMachine", "uncensored", "allowCloudflare",
+  "filterRedirects", "bannedDomains", "devMode", "devOptions"
 ]);
 
 const SAN_OID = [0x06, 0x03, 0x55, 0x1d, 0x11];
 
-const ctLogCache = { urls: null, expiresAt: 0 };
+const ctLogCache = { logs: null, expiresAt: 0 };
 const preload = { ready: null, pending: null, ctrl: null, gen: 0 };
+let preloadTimer = null;
 let jumping = false;
 let jumpCtrl = null;
+let cachedRetryUntilFound = false;
+let activeJumpRetry = false;
+let activePreloadFlush = null;
 
 const monitorPorts = new Set();
 const monitorHistory = [];
@@ -218,6 +244,12 @@ const clampNum = (val, min, max, fallback) => {
   return Math.min(max, Math.max(min, Math.round(n)));
 };
 
+const randInt = (min, max) => {
+  const lo = Math.min(min, max);
+  const hi = Math.max(min, max);
+  return lo + Math.floor(Math.random() * (hi - lo + 1));
+};
+
 function parseCustomTlds(raw) {
   if (!raw || typeof raw !== "string") return [];
   return [...new Set(
@@ -226,6 +258,24 @@ function parseCustomTlds(raw) {
       .map((s) => s.trim().replace(/^\.+/, ""))
       .filter((s) => /^[a-z0-9-]{2,24}$/.test(s))
   )];
+}
+
+function getRegionTlds(settings) {
+  const full = REGION_TLDS[settings.region] || REGION_TLDS.all;
+  if (settings.region === "all") return full;
+  const saved = settings.regionZones?.[settings.region];
+  if (!Array.isArray(saved) || !saved.length) return full;
+  const fullSet = new Set(full);
+  const valid = saved.filter((z) => fullSet.has(z));
+  return valid.length ? valid : full;
+}
+
+function hasCustomRegionZones(settings) {
+  if (settings.region === "all") return false;
+  const full = REGION_TLDS[settings.region];
+  if (!full) return false;
+  const active = getRegionTlds(settings);
+  return active.length < full.length;
 }
 
 function resolveRuntimeCfg(settings) {
@@ -240,6 +290,11 @@ function resolveRuntimeCfg(settings) {
       cdxTimeoutMs: 4500,
       ctSthTimeoutMs: 2500,
       ctEntriesTimeoutMs: 3500,
+      jumpGraceMinMs: 400,
+      jumpGraceMaxMs: 900,
+      jumpMaxCandidates: 5,
+      preloadTimeoutMinMs: 2500,
+      preloadTimeoutMaxMs: 5500,
       genBatchSize: rnd > 70 ? 14 : rnd > 30 ? 10 : 8,
       genMaxBatches: rnd > 70 ? 22 : rnd > 30 ? 14 : 8,
       genHttpFallback: false,
@@ -252,7 +307,7 @@ function resolveRuntimeCfg(settings) {
       sslMaxLogs: settings?.region === "all" ? 4 : 7,
       sslTargetCount: settings?.region === "all" ? 15 : 8,
       sslEntriesPerLog: 30,
-      sslMaxOffset: 20000,
+      sslMaxOffset: 0,
       minHtmlLength: 400,
       htmlReadLimit: 16384,
       deepReadLimit: 49152,
@@ -272,6 +327,10 @@ function resolveRuntimeCfg(settings) {
   const d = { ...DEV_DEFAULTS, ...(settings.devOptions || {}) };
   const yFrom = clampNum(d.archiveYearFrom, 1996, 2026, 1998);
   const yTo = clampNum(d.archiveYearTo, yFrom, 2026, Math.max(yFrom, 2015));
+  const jMin = clampNum(d.jumpGraceMinMs, 0, 15000, 400);
+  const jMax = clampNum(d.jumpGraceMaxMs, jMin, 15000, Math.max(jMin, 900));
+  const pMin = clampNum(d.preloadTimeoutMinMs, 500, 30000, 2500);
+  const pMax = clampNum(d.preloadTimeoutMaxMs, pMin, 30000, Math.max(pMin, 5500));
   return {
     devActive: true,
     probeTimeoutMs: clampNum(d.probeTimeoutMs, 300, 60000, 3000),
@@ -281,6 +340,11 @@ function resolveRuntimeCfg(settings) {
     cdxTimeoutMs: clampNum(d.cdxTimeoutMs, 500, 60000, 4500),
     ctSthTimeoutMs: clampNum(d.ctSthTimeoutMs, 500, 60000, 2500),
     ctEntriesTimeoutMs: clampNum(d.ctEntriesTimeoutMs, 500, 60000, 3500),
+    jumpGraceMinMs: jMin,
+    jumpGraceMaxMs: jMax,
+    jumpMaxCandidates: clampNum(d.jumpMaxCandidates, 1, 60, 5),
+    preloadTimeoutMinMs: pMin,
+    preloadTimeoutMaxMs: pMax,
     genBatchSize: clampNum(d.genBatchSize, 1, 80, 10),
     genMaxBatches: clampNum(d.genMaxBatches, 1, 150, 14),
     genHttpFallback: Boolean(d.genHttpFallback),
@@ -293,7 +357,7 @@ function resolveRuntimeCfg(settings) {
     sslMaxLogs: clampNum(d.sslMaxLogs, 1, 30, 6),
     sslTargetCount: clampNum(d.sslTargetCount, 1, 200, 15),
     sslEntriesPerLog: clampNum(d.sslEntriesPerLog, 5, 256, 30),
-    sslMaxOffset: clampNum(d.sslMaxOffset, 50, 5000000, 20000),
+    sslMaxOffset: clampNum(d.sslMaxOffset, 0, 50000000, 0),
     minHtmlLength: clampNum(d.minHtmlLength, 0, 100000, 400),
     htmlReadLimit: clampNum(d.htmlReadLimit, 512, 524288, 16384),
     deepReadLimit: clampNum(d.deepReadLimit, 1024, 1048576, 49152),
@@ -441,6 +505,24 @@ function linkedAbort(parentSignal, ms) {
   };
 }
 
+function waitAbortable(signal, ms) {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(false);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function getJson(url, parentSignal, timeoutMs) {
   const link = linkedAbort(parentSignal, timeoutMs);
   try {
@@ -452,6 +534,44 @@ async function getJson(url, parentSignal, timeoutMs) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
+  } finally {
+    link.dispose();
+  }
+}
+
+async function getText(url, parentSignal, timeoutMs) {
+  const link = linkedAbort(parentSignal, timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      credentials: "omit",
+      cache: "no-store",
+      signal: link.signal
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    link.dispose();
+  }
+}
+
+async function fetchTileBytes(url, parentSignal, timeoutMs) {
+  const link = linkedAbort(parentSignal, timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      credentials: "omit",
+      cache: "no-store",
+      signal: link.signal
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    let buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b && typeof DecompressionStream === "function") {
+      const ds = new DecompressionStream("gzip");
+      const stream = new Blob([buf]).stream().pipeThrough(ds);
+      buf = new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    return buf;
   } finally {
     link.dispose();
   }
@@ -524,9 +644,119 @@ function canTryHost(host, settings, banned, visited) {
 
 const isNsfwHtml = (html) => NSFW_WORD_RE.test(html) || NSFW_CJK_RE.test(html);
 
+function isCloudflareChallenge(res, html) {
+  const mitigated = (res.headers.get("cf-mitigated") || "").toLowerCase();
+  const server = (res.headers.get("server") || "").toLowerCase();
+  const hasCfSignal = mitigated === "challenge" || server.includes("cloudflare");
+  if (!hasCfSignal && !CF_CHALLENGE_HTML_RE.test(html)) {
+    return false;
+  }
+  if (CF_CHALLENGE_HTML_RE.test(html)) {
+    return !CF_HARD_BLOCK_RE.test(html);
+  }
+  if (mitigated === "challenge") {
+    return !CF_HARD_BLOCK_RE.test(html);
+  }
+  return false;
+}
+
+function extractVisibleText(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|head)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<(?:script|style|noscript|svg)\b[\s\S]*$/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&[a-z0-9#]+;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isParkingLander(resUrl, html) {
+  let path = "";
+  try {
+    path = new URL(resUrl).pathname.toLowerCase().replace(/\/+$/, "");
+  } catch {
+    return false;
+  }
+  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*)/i);
+  const targetHtml = bodyMatch ? bodyMatch[1] : html;
+  const visibleLen = extractVisibleText(targetHtml).length;
+
+  if (path === "/lander") {
+    return visibleLen < 200 || /godaddy|afternic|parking|secureserver|wsimg|sedoparking|bodis/i.test(html);
+  }
+  if (visibleLen < 120 && /['"`]\/lander(?:[?/#]|['"`])/i.test(html) && JS_REDIRECT_RE.test(html)) {
+    return true;
+  }
+  return false;
+}
+
+function extractClientRedirect(html, baseUrl) {
+  let raw = "";
+  const metaMatch = html.match(META_REFRESH_URL_RE) || html.match(META_REFRESH_URL_REV_RE);
+  if (metaMatch) {
+    raw = metaMatch[1] || metaMatch[2] || metaMatch[3] || "";
+  } else {
+    const jsMatch = html.match(JS_REDIRECT_URL_RE);
+    if (jsMatch) raw = jsMatch[2] || "";
+  }
+  raw = raw.trim();
+  if (!raw || /^(?:javascript|data|mailto|about):/i.test(raw)) return null;
+  try {
+    const resolved = new URL(raw.replace(/&amp;/gi, "&"), baseUrl);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return null;
+    return resolved.href;
+  } catch {
+    return null;
+  }
+}
+
+function detectStubPage(html, readLimit) {
+  const titleMatch = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch
+    ? titleMatch[1].replace(/&hellip;|&#8230;/gi, "...").replace(/\s+/g, " ").trim()
+    : "";
+  if (title && REDIRECT_TITLE_RE.test(title)) {
+    return "redirect-stub";
+  }
+
+  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*)/i);
+  if (!bodyMatch && html.length >= readLimit - 200) {
+    if (META_REFRESH_RE.test(html)) {
+      return "redirect-stub";
+    }
+    return null;
+  }
+
+  const targetHtml = bodyMatch ? bodyMatch[1] : html;
+  const visible = extractVisibleText(targetHtml);
+
+  if (visible.length < 250 && META_REFRESH_RE.test(html)) {
+    return "redirect-stub";
+  }
+  if (visible.length < 180 && REDIRECT_BODY_RE.test(visible)) {
+    return "redirect-stub";
+  }
+  if (visible.length < 120 && JS_REDIRECT_RE.test(html)) {
+    return "redirect-stub";
+  }
+
+  const completeBody = html.length < readLimit - 200 || /<\/body>/i.test(targetHtml);
+  if (
+    completeBody &&
+    visible.length === 0 &&
+    !/<(?:img|video|audio|canvas|iframe|embed|object)\b/i.test(targetHtml) &&
+    !/<script\b[^>]*\bsrc\s*=/i.test(html)
+  ) {
+    return "empty-page";
+  }
+  return null;
+}
+
 async function getStrings() {
   const fallback = {
     actionTooltip: "Jump to a random website (Right-click for settings)",
+    menuBack: "Back to previous site",
     menuTranslate: "Translate this site with Google",
     menuBan: "Ban this site and jump next",
     menuMonitor: "Live search monitor...",
@@ -555,16 +785,27 @@ async function getStrings() {
   }
 }
 
+async function syncBackMenu(hasHistory) {
+  if (!browser.contextMenus) return;
+  try {
+    await browser.contextMenus.update("jump-back", { enabled: Boolean(hasHistory) });
+  } catch {}
+}
+
 async function syncMenus(rebuild) {
   const t = await getStrings();
   await browser.browserAction.setTitle({ title: t.actionTooltip });
   if (!browser.contextMenus) return;
+  const { jumpHistory } = await browser.storage.local.get({ jumpHistory: [] });
+  const hasHistory = Array.isArray(jumpHistory) && jumpHistory.length > 0;
   if (rebuild) await browser.contextMenus.removeAll();
   for (const [id, key] of MENU_ITEMS) {
+    const props = { title: t[key] };
+    if (id === "jump-back") props.enabled = hasHistory;
     if (rebuild) {
-      browser.contextMenus.create({ id, title: t[key], contexts: ["browser_action"] });
+      browser.contextMenus.create({ id, contexts: ["browser_action"], ...props });
     } else {
-      await browser.contextMenus.update(id, { title: t[key] });
+      await browser.contextMenus.update(id, props);
     }
   }
 }
@@ -613,7 +854,7 @@ function generateDomain(settings, cfg) {
   if (cfg.customTlds.length > 0) {
     return `${pickNameByChaos(settings.randomness)}.${pick(cfg.customTlds)}`;
   }
-  const pool = REGION_TLDS[settings.region] || REGION_TLDS.all;
+  const pool = getRegionTlds(settings);
   const tld = settings.region === "all" && settings.randomness < 30 && Math.random() < 0.55
     ? pick(CLASSIC_MIX_TLDS)
     : pick(pool);
@@ -703,84 +944,170 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
   const startedAt = Date.now();
   let failReason = null;
   let failDetail = "";
+  let currentUrl = url;
+  const seenChain = new Set([normalizeUrl(url)]);
   emitMonitor("probe-start", { searchId, url });
   try {
-    const res = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      credentials: "omit",
-      cache: "no-store",
-      signal: link.signal
-    });
-    if (!res.ok) {
-      failReason = "http";
-      failDetail = String(res.status);
-      throw new Error();
-    }
+    for (let hop = 0; hop < 3; hop++) {
+      const res = await fetch(currentUrl, {
+        method: "GET",
+        redirect: "follow",
+        credentials: "omit",
+        cache: "no-store",
+        signal: link.signal
+      });
 
-    const finalLower = res.url.toLowerCase();
-    if (!cfg.skipBlockedRedirects && BLOCKED_REDIRECT_HOSTS.some((h) => finalLower.includes(h))) {
-      failReason = "blocked-redirect";
-      failDetail = res.url;
-      throw new Error();
-    }
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      const mitigated = (res.headers.get("cf-mitigated") || "").toLowerCase();
+      const server = (res.headers.get("server") || "").toLowerCase();
+      const maybeCf =
+        settings.allowCloudflare &&
+        (res.status === 403 || res.status === 503 || res.status === 429) &&
+        ct.includes("text/html") &&
+        (mitigated === "challenge" || server.includes("cloudflare"));
 
-    const host = extractTargetHost(res.url);
-    if (!isHostAllowed(host, settings, banned)) {
-      failReason = "host-filtered";
-      failDetail = host;
-      throw new Error();
-    }
+      if (!res.ok && !maybeCf) {
+        failReason = "http";
+        failDetail = String(res.status);
+        throw new Error();
+      }
 
-    const ct = (res.headers.get("content-type") || "").toLowerCase();
-    if (!ct.includes("text/html")) {
-      failReason = "non-html";
-      failDetail = ct || "unknown";
-      throw new Error();
-    }
+      const finalLower = res.url.toLowerCase();
+      if (!cfg.skipBlockedRedirects && BLOCKED_REDIRECT_HOSTS.some((h) => finalLower.includes(h))) {
+        failReason = "blocked-redirect";
+        failDetail = res.url;
+        throw new Error();
+      }
 
-    const html = await readBodyHead(res, settings.deepJump ? cfg.deepReadLimit : cfg.htmlReadLimit);
-    if (html.length < cfg.minHtmlLength) {
-      failReason = "too-short";
-      failDetail = String(html.length);
-      throw new Error();
-    }
+      const host = extractTargetHost(res.url);
+      if (!isHostAllowed(host, settings, banned)) {
+        failReason = "host-filtered";
+        failDetail = host;
+        throw new Error();
+      }
 
-    const lower = html.toLowerCase();
-    if (cfg.requireHtmlTag && !lower.includes("<html") && !lower.includes("<!doctype")) {
-      failReason = "not-html";
-      throw new Error();
-    }
-    if (!cfg.skipParkedFilter && PARKED_PHRASES.some((p) => lower.includes(p))) {
-      failReason = "parked";
-      throw new Error();
-    }
-    if (!settings.uncensored && isNsfwHtml(html)) {
-      failReason = "nsfw";
-      throw new Error();
-    }
+      if (!ct.includes("text/html")) {
+        failReason = "non-html";
+        failDetail = ct || "unknown";
+        throw new Error();
+      }
 
-    const dest = settings.deepJump
-      ? await pickSubpage(res.url, html, link.signal, settings, visited, cfg)
-      : res.url;
+      const readLimit = settings.deepJump ? cfg.deepReadLimit : cfg.htmlReadLimit;
+      const html = await readBodyHead(res, readLimit);
+      const cfChallenge = isCloudflareChallenge(res, html);
 
-    if (!isUrlUnseen(dest, settings, visited)) {
-      failReason = "visited";
-      failDetail = dest;
-      throw new Error();
+      if (!res.ok && !cfChallenge) {
+        failReason = "http";
+        failDetail = String(res.status);
+        throw new Error();
+      }
+
+      if (cfChallenge) {
+        if (!settings.allowCloudflare) {
+          failReason = "cloudflare";
+          throw new Error();
+        }
+        if (!isUrlUnseen(res.url, settings, visited)) {
+          failReason = "visited";
+          failDetail = res.url;
+          throw new Error();
+        }
+        emitMonitor("probe-ok", {
+          searchId,
+          url,
+          destUrl: res.url,
+          host,
+          ms: Date.now() - startedAt,
+          bytes: html.length,
+          cfChallenge: true
+        });
+        return { url: res.url, host, cfChallenge: true };
+      }
+
+      const stubReason = detectStubPage(html, readLimit);
+      const nextUrl = hop < 2 ? extractClientRedirect(html, res.url) : null;
+
+      if (nextUrl && (html.length < cfg.minHtmlLength || stubReason === "redirect-stub")) {
+        const nextNorm = normalizeUrl(nextUrl);
+        if (seenChain.has(nextNorm)) {
+          if (settings.filterRedirects) {
+            failReason = "redirect-stub";
+            throw new Error();
+          }
+        } else {
+          const nextHost = extractTargetHost(nextUrl);
+          if (!isHostAllowed(nextHost, settings, banned)) {
+            failReason = "host-filtered";
+            failDetail = nextHost;
+            throw new Error();
+          }
+          if (!cfg.skipBlockedRedirects && BLOCKED_REDIRECT_HOSTS.some((h) => nextUrl.toLowerCase().includes(h))) {
+            failReason = "blocked-redirect";
+            failDetail = nextUrl;
+            throw new Error();
+          }
+          seenChain.add(nextNorm);
+          emitMonitor("probe-redirect", { searchId, url, fromUrl: res.url, nextUrl });
+          currentUrl = nextUrl;
+          continue;
+        }
+      }
+
+      const allowUnresolvedRedirect = !settings.filterRedirects && stubReason === "redirect-stub";
+
+      if (!allowUnresolvedRedirect && html.length < cfg.minHtmlLength) {
+        failReason = "too-short";
+        failDetail = String(html.length);
+        throw new Error();
+      }
+
+      const lower = html.toLowerCase();
+      if (!allowUnresolvedRedirect && cfg.requireHtmlTag && !lower.includes("<html") && !lower.includes("<!doctype")) {
+        failReason = "not-html";
+        throw new Error();
+      }
+      if (!cfg.skipParkedFilter && PARKED_PHRASES.some((p) => lower.includes(p))) {
+        failReason = "parked";
+        throw new Error();
+      }
+      if (!cfg.skipParkedFilter && isParkingLander(res.url, html)) {
+        failReason = "parked";
+        throw new Error();
+      }
+      if (stubReason && !allowUnresolvedRedirect) {
+        failReason = stubReason;
+        throw new Error();
+      }
+      if (!settings.uncensored && isNsfwHtml(html)) {
+        failReason = "nsfw";
+        throw new Error();
+      }
+
+      const dest = settings.deepJump && !allowUnresolvedRedirect
+        ? await pickSubpage(res.url, html, link.signal, settings, visited, cfg)
+        : res.url;
+
+      if (!isUrlUnseen(dest, settings, visited)) {
+        failReason = "visited";
+        failDetail = dest;
+        throw new Error();
+      }
+      if (settings.deepJump && dest !== res.url) {
+        emitMonitor("probe-deep", { searchId, url, rootUrl: res.url, destUrl: dest });
+      }
+      emitMonitor("probe-ok", {
+        searchId,
+        url,
+        destUrl: dest,
+        host,
+        ms: Date.now() - startedAt,
+        bytes: html.length,
+        cfChallenge: false
+      });
+      return { url: dest, host, cfChallenge: false };
     }
-    if (settings.deepJump && dest !== res.url) {
-      emitMonitor("probe-deep", { searchId, url, rootUrl: res.url, destUrl: dest });
-    }
-    emitMonitor("probe-ok", {
-      searchId,
-      url,
-      destUrl: dest,
-      host,
-      ms: Date.now() - startedAt,
-      bytes: html.length
-    });
-    return { url: dest, host };
+    failReason = "redirect-stub";
+    throw new Error();
   } catch (err) {
     if (!failReason) {
       if (batchSignal?.aborted) failReason = "aborted";
@@ -839,7 +1166,7 @@ async function probeArchive(domain, settings, banned, visited, batchSignal, sear
       host,
       ms: Date.now() - startedAt
     });
-    return { url: dest, host };
+    return { url: dest, host, cfChallenge: false };
   } catch (err) {
     if (!failReason) {
       if (batchSignal?.aborted) failReason = "aborted";
@@ -877,9 +1204,8 @@ function oidMatch(haystack, needle, from = 0) {
   return -1;
 }
 
-function parseSanOid(b64Leaf) {
+function extractSanFromBytes(bytes) {
   try {
-    const bytes = Uint8Array.from(atob(b64Leaf), (c) => c.charCodeAt(0));
     let idx = 0;
     while ((idx = oidMatch(bytes, SAN_OID, idx)) !== -1 && idx <= bytes.length - 12) {
       let p = idx + 5;
@@ -914,30 +1240,113 @@ function parseSanOid(b64Leaf) {
   return [];
 }
 
+function parseSanOid(b64Leaf) {
+  try {
+    const bytes = Uint8Array.from(atob(b64Leaf), (c) => c.charCodeAt(0));
+    return extractSanFromBytes(bytes);
+  } catch {
+    return [];
+  }
+}
+
+function formatTilePath(n) {
+  const parts = [];
+  let v = Math.floor(n);
+  do {
+    parts.unshift(String(v % 1000).padStart(3, "0"));
+    v = Math.floor(v / 1000);
+  } while (v > 0);
+  for (let i = 0; i < parts.length - 1; i++) {
+    parts[i] = `x${parts[i]}`;
+  }
+  return parts.join("/");
+}
+
+function parseTileSanDomains(buf) {
+  const domains = [];
+  let p = 0;
+  const len = buf.length;
+
+  const u16 = () => {
+    if (p + 2 > len) return -1;
+    const v = (buf[p] << 8) | buf[p + 1];
+    p += 2;
+    return v;
+  };
+
+  const u24 = () => {
+    if (p + 3 > len) return -1;
+    const v = (buf[p] << 16) | (buf[p + 1] << 8) | buf[p + 2];
+    p += 3;
+    return v;
+  };
+
+  while (p + 10 <= len) {
+    p += 8;
+    const entryType = u16();
+    if (entryType !== 0 && entryType !== 1) break;
+
+    if (entryType === 1) {
+      if (p + 32 > len) break;
+      p += 32;
+    }
+
+    const certLen = u24();
+    if (certLen < 0 || p + certLen > len) break;
+    const certSlice = buf.subarray(p, p + certLen);
+    p += certLen;
+
+    const extLen = u16();
+    if (extLen < 0 || p + extLen > len) break;
+    p += extLen;
+
+    if (entryType === 1) {
+      const preLen = u24();
+      if (preLen < 0 || p + preLen > len) break;
+      p += preLen;
+    }
+
+    const fpLen = u16();
+    if (fpLen < 0 || p + fpLen > len) break;
+    p += fpLen;
+
+    for (const d of extractSanFromBytes(certSlice)) {
+      domains.push(d);
+    }
+  }
+
+  return domains;
+}
+
 async function getCtLogs(signal) {
   const now = Date.now();
-  if (ctLogCache.urls && now < ctLogCache.expiresAt) return ctLogCache.urls;
+  if (ctLogCache.logs && now < ctLogCache.expiresAt) return ctLogCache.logs;
 
   const fallback = [
-    "https://ct.googleapis.com/logs/us1/argon2026h2",
-    "https://ct.googleapis.com/logs/eu1/xenon2026h2",
-    "https://oak.ct.letsencrypt.org/2026h2"
+    { type: "rfc6962", url: "https://ct.googleapis.com/logs/us1/argon2026h2" },
+    { type: "rfc6962", url: "https://ct.googleapis.com/logs/eu1/xenon2026h2" }
   ];
 
   try {
     const json = await getJson("https://www.gstatic.com/ct/log_list/v3/log_list.json", signal, 3500);
-    const urls = [];
+    const list = [];
     for (const op of json.operators || []) {
       for (const log of op.logs || []) {
         if (log.log_type !== "test" && log.url && log.state?.usable) {
-          urls.push(log.url.replace(/\/+$/, ""));
+          list.push({ type: "rfc6962", url: log.url.replace(/\/+$/, "") });
+        }
+      }
+      for (const log of op.tiled_logs || []) {
+        const baseUrl = log.monitoring_url || log.url || log.submission_url;
+        if (log.log_type !== "test" && baseUrl && log.state?.usable) {
+          list.push({ type: "tiled", url: baseUrl.replace(/\/+$/, "") });
         }
       }
     }
-    if (urls.length) {
-      ctLogCache.urls = urls;
+    if (list.length) {
+      ctLogCache.logs = list;
       ctLogCache.expiresAt = now + 3600000;
-      return urls;
+      return list;
     }
   } catch {}
   return fallback;
@@ -948,48 +1357,112 @@ async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg) 
   const logs = shuffle(await getCtLogs(signal));
   const allowedTlds = cfg.customTlds.length > 0
     ? new Set(cfg.customTlds)
-    : settings.region === "all" ? null : new Set(REGION_TLDS[settings.region]);
+    : settings.region === "all" && !hasCustomRegionZones(settings)
+      ? null
+      : new Set(getRegionTlds(settings));
   const found = new Set();
   const maxLogs = cfg.sslMaxLogs;
   const targetCount = cfg.sslTargetCount;
 
+  const tryAddDomain = (raw) => {
+    const clean = raw.toLowerCase().replace(/^\*\./, "").trim();
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(clean)) return false;
+    if (allowedTlds && !allowedTlds.has(clean.split(".").pop())) return false;
+    if (!canTryHost(normalizeHost(clean), settings, banned, visited)) return false;
+    if (found.has(clean)) return false;
+    found.add(clean);
+    return true;
+  };
+
   for (let i = 0; i < logs.length && i < maxLogs && !signal.aborted; i++) {
+    const log = logs[i];
     try {
-      emitMonitor("ssl-log-query", { searchId, logUrl: logs[i] });
-      const sth = await getJson(`${logs[i]}/ct/v1/get-sth`, signal, cfg.ctSthTimeoutMs);
-      const size = Number(sth?.tree_size || 0);
-      if (size < cfg.sslEntriesPerLog + 10) continue;
+      emitMonitor("ssl-log-query", { searchId, logUrl: log.url, logType: log.type });
 
-      const maxRange = Math.max(1, size - cfg.sslEntriesPerLog - 5);
-      const offset = Math.floor(Math.random() * Math.min(cfg.sslMaxOffset, maxRange));
-      const end = size - 1 - offset;
-      const start = Math.max(0, end - (cfg.sslEntriesPerLog - 1));
-      const entries = await getJson(
-        `${logs[i]}/ct/v1/get-entries?start=${start}&end=${end}`,
-        signal,
-        cfg.ctEntriesTimeoutMs
-      );
+      if (log.type === "tiled") {
+        const cpText = await getText(`${log.url}/checkpoint`, signal, cfg.ctSthTimeoutMs);
+        const lines = cpText.split(/\r?\n/);
+        const size = Number(lines[1]?.trim() || 0);
+        if (!Number.isFinite(size) || size < 1) continue;
 
-      for (const entry of entries?.entries || []) {
-        if (!entry.leaf_input) continue;
-        for (let raw of parseSanOid(entry.leaf_input)) {
-          raw = raw.toLowerCase().replace(/^\*\./, "").trim();
-          if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(raw)) continue;
-          if (allowedTlds && !allowedTlds.has(raw.split(".").pop())) continue;
-          if (canTryHost(normalizeHost(raw), settings, banned, visited)) found.add(raw);
+        const fullTiles = Math.floor(size / 256);
+        let tilePath;
+        let start;
+        let end;
+
+        if (fullTiles > 0) {
+          let minTile = 0;
+          if (cfg.sslMaxOffset > 0) {
+            minTile = Math.max(0, fullTiles - Math.ceil(cfg.sslMaxOffset / 256));
+          }
+          const tileIdx = minTile + Math.floor(Math.random() * (fullTiles - minTile));
+          tilePath = `tile/data/${formatTilePath(tileIdx)}`;
+          start = tileIdx * 256;
+          end = start + 255;
+        } else {
+          tilePath = `tile/data/${formatTilePath(0)}.p/${size}`;
+          start = 0;
+          end = size - 1;
         }
+
+        const tileBytes = await fetchTileBytes(`${log.url}/${tilePath}`, signal, cfg.ctEntriesTimeoutMs);
+        const tileDomains = shuffle(parseTileSanDomains(tileBytes));
+        const perTileCap = allowedTlds ? Infinity : Math.max(5, Math.ceil(targetCount / 3));
+        let added = 0;
+
+        for (const raw of tileDomains) {
+          if (tryAddDomain(raw)) {
+            added++;
+            if (added >= perTileCap) break;
+          }
+        }
+
+        emitMonitor("ssl-log-entries", {
+          searchId,
+          logUrl: log.url,
+          logType: log.type,
+          treeSize: size,
+          start,
+          end,
+          poolSize: found.size
+        });
+      } else {
+        const sth = await getJson(`${log.url}/ct/v1/get-sth`, signal, cfg.ctSthTimeoutMs);
+        const size = Number(sth?.tree_size || 0);
+        if (size < cfg.sslEntriesPerLog + 10) continue;
+
+        const maxRange = Math.max(1, size - cfg.sslEntriesPerLog - 5);
+        const offsetRange = cfg.sslMaxOffset > 0 ? Math.min(cfg.sslMaxOffset, maxRange) : maxRange;
+        const offset = Math.floor(Math.random() * offsetRange);
+        const end = size - 1 - offset;
+        const start = Math.max(0, end - (cfg.sslEntriesPerLog - 1));
+        const entries = await getJson(
+          `${log.url}/ct/v1/get-entries?start=${start}&end=${end}`,
+          signal,
+          cfg.ctEntriesTimeoutMs
+        );
+
+        for (const entry of entries?.entries || []) {
+          if (!entry.leaf_input) continue;
+          for (const raw of parseSanOid(entry.leaf_input)) {
+            tryAddDomain(raw);
+          }
+        }
+
+        emitMonitor("ssl-log-entries", {
+          searchId,
+          logUrl: log.url,
+          logType: log.type,
+          treeSize: size,
+          start,
+          end,
+          poolSize: found.size
+        });
       }
-      emitMonitor("ssl-log-entries", {
-        searchId,
-        logUrl: logs[i],
-        treeSize: size,
-        start,
-        end,
-        poolSize: found.size
-      });
+
       if (found.size >= targetCount) break;
     } catch {
-      emitMonitor("ssl-log-error", { searchId, logUrl: logs[i] });
+      emitMonitor("ssl-log-error", { searchId, logUrl: log.url, logType: log.type });
     }
   }
 
@@ -1020,11 +1493,21 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
   let misses = 0;
   let batchNum = 0;
 
+  let regionLabel = settings.region;
+  if (cfg.customTlds.length) {
+    regionLabel = cfg.customTlds.join(",");
+  } else if (hasCustomRegionZones(settings)) {
+    const active = getRegionTlds(settings);
+    regionLabel = active.length <= 4
+      ? `${settings.region} (${active.join(", ")})`
+      : `${settings.region} (${active.length})`;
+  }
+
   monitorState.active = true;
   monitorState.searchId = sid;
   monitorState.kind = kind;
   monitorState.mode = settings.sourceMode;
-  monitorState.region = cfg.customTlds.length ? cfg.customTlds.join(",") : settings.region;
+  monitorState.region = regionLabel;
   monitorState.randomness = settings.randomness;
   monitorState.batch = 0;
   monitorState.checked = 0;
@@ -1034,24 +1517,132 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
     searchId: sid,
     kind,
     mode: settings.sourceMode,
-    region: monitorState.region,
+    region: regionLabel,
     randomness: settings.randomness,
     deepJump: settings.deepJump,
     timeMachine: settings.timeMachine,
     uncensored: settings.uncensored,
+    allowCloudflare: settings.allowCloudflare,
     noRepeats: settings.noRepeats,
     devMode: cfg.devActive
   });
 
-  const race = async (count, buildTasks) => {
+  const raceBatch = async (itemCount, buildTasks) => {
+    if (itemCount <= 0 || outerSignal.aborted) return null;
+    const isPreload = kind === "preload";
+    const batchWaitMs = isPreload ? randInt(cfg.preloadTimeoutMinMs, cfg.preloadTimeoutMaxMs) : 0;
     const batch = linkedAbort(outerSignal);
     batchNum++;
     monitorState.batch = batchNum;
-    emitMonitor("batch-start", { searchId: sid, batch: batchNum, count });
-    try {
-      checked += count;
-      const winner = await Promise.any(buildTasks(batch.signal));
-      batch.abort();
+
+    emitMonitor("batch-start", {
+      searchId: sid,
+      batch: batchNum,
+      count: itemCount,
+      waitMs: batchWaitMs
+    });
+
+    const outcome = await new Promise((resolve) => {
+      const winners = [];
+      let settled = 0;
+      let finished = false;
+      let graceTimer = null;
+      let limitTimer = null;
+      let graceUsedMs = 0;
+      let activeMode = kind;
+
+      const tasks = buildTasks(batch.signal, batchWaitMs);
+      checked += tasks.length;
+
+      const cleanup = () => {
+        if (graceTimer) clearTimeout(graceTimer);
+        if (limitTimer) clearTimeout(limitTimer);
+        outerSignal.removeEventListener("abort", onOuterAbort);
+        if (activePreloadFlush === onFlush) activePreloadFlush = null;
+      };
+
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        batch.abort();
+        batch.dispose();
+        resolve({ winners, windowMs: graceUsedMs, waitMs: batchWaitMs });
+      };
+
+      const onOuterAbort = () => finish();
+
+      const onFlush = () => {
+        if (finished || activeMode !== "preload") return;
+        activeMode = "jump";
+        if (winners.length > 0) {
+          finish();
+          return;
+        }
+        if (limitTimer) {
+          clearTimeout(limitTimer);
+          limitTimer = setTimeout(finish, cfg.probeTimeoutMs);
+        }
+      };
+
+      if (!tasks.length || outerSignal.aborted) {
+        finish();
+        return;
+      }
+
+      if (isPreload) {
+        activePreloadFlush = onFlush;
+        if (batchWaitMs > 0) {
+          limitTimer = setTimeout(finish, batchWaitMs + 120);
+        }
+      }
+
+      outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+
+      for (const p of tasks) {
+        Promise.resolve(p).then(
+          (hit) => {
+            settled++;
+            if (finished || outerSignal.aborted) return;
+            if (hit && hit.url) winners.push(hit);
+
+            if (activeMode === "preload") {
+              if (settled >= tasks.length) finish();
+              return;
+            }
+
+            if (winners.length >= cfg.jumpMaxCandidates || settled >= tasks.length) {
+              finish();
+              return;
+            }
+            if (winners.length === 1 && !graceTimer) {
+              const graceMs = randInt(cfg.jumpGraceMinMs, cfg.jumpGraceMaxMs);
+              graceUsedMs = graceMs;
+              if (graceMs <= 0) {
+                finish();
+                return;
+              }
+              emitMonitor("batch-grace", {
+                searchId: sid,
+                batch: batchNum,
+                graceMs,
+                firstUrl: hit.url
+              });
+              graceTimer = setTimeout(finish, graceMs);
+            }
+          },
+          () => {
+            settled++;
+            if (!finished && settled >= tasks.length) finish();
+          }
+        );
+      }
+    });
+
+    if (outerSignal.aborted) return null;
+
+    if (outcome.winners.length > 0) {
+      const winner = pick(outcome.winners);
       monitorState.active = false;
       monitorState.checked = checked;
       monitorState.misses = misses;
@@ -1061,20 +1652,22 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
         batch: batchNum,
         url: winner.url,
         host: winner.host,
+        cfChallenge: Boolean(winner.cfChallenge),
+        candidatesCount: outcome.winners.length,
+        windowMs: outcome.windowMs,
+        waitMs: outcome.waitMs,
         checked,
         misses
       });
       await saveSearchStats(checked, misses, true);
       return winner;
-    } catch {
-      misses += count;
-      monitorState.checked = checked;
-      monitorState.misses = misses;
-      emitMonitor("batch-miss", { searchId: sid, batch: batchNum, checked, misses });
-      return null;
-    } finally {
-      batch.dispose();
     }
+
+    misses += itemCount;
+    monitorState.checked = checked;
+    monitorState.misses = misses;
+    emitMonitor("batch-miss", { searchId: sid, batch: batchNum, checked, misses });
+    return null;
   };
 
   try {
@@ -1086,9 +1679,10 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
         }
         for (let i = 0; i < pool.length && !outerSignal.aborted; i += cfg.sslChunkSize) {
           const chunk = pool.slice(i, i + cfg.sslChunkSize);
-          const winner = await race(chunk.length, (sig) =>
-            chunk.map((d) => probeUrl(`https://${d}/`, settings, banned, visited, sig, cfg.probeTimeoutMs, sid, cfg))
-          );
+          const winner = await raceBatch(chunk.length, (sig, batchWaitMs) => {
+            const tMs = kind === "preload" ? batchWaitMs : cfg.probeTimeoutMs;
+            return chunk.map((d) => probeUrl(`https://${d}/`, settings, banned, visited, sig, tMs, sid, cfg));
+          });
           if (winner) return winner;
         }
       }
@@ -1105,24 +1699,30 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
           const ip = generatePublicIPv4();
           if (canTryHost(ip, settings, banned, visited)) ips.push(ip);
         }
-        const winner = await race(ips.length, (sig) =>
-          ips.map(async (ip) => {
+        const winner = await raceBatch(ips.length, (sig, batchWaitMs) => {
+          const httpsMs = kind === "preload"
+            ? Math.max(500, Math.floor(batchWaitMs * 0.5))
+            : cfg.ipHttpsTimeoutMs;
+          const httpMs = kind === "preload"
+            ? Math.max(500, Math.floor(batchWaitMs * 0.55))
+            : cfg.ipHttpTimeoutMs;
+          return ips.map(async (ip) => {
             if (cfg.ipTryHttpFirst) {
               try {
-                return await probeUrl(`http://${ip}/`, settings, banned, visited, sig, cfg.ipHttpTimeoutMs, sid, cfg);
+                return await probeUrl(`http://${ip}/`, settings, banned, visited, sig, httpMs, sid, cfg);
               } catch (err) {
                 if (sig.aborted) throw err;
-                return await probeUrl(`https://${ip}/`, settings, banned, visited, sig, cfg.ipHttpsTimeoutMs, sid, cfg);
+                return await probeUrl(`https://${ip}/`, settings, banned, visited, sig, httpsMs, sid, cfg);
               }
             }
             try {
-              return await probeUrl(`https://${ip}/`, settings, banned, visited, sig, cfg.ipHttpsTimeoutMs, sid, cfg);
+              return await probeUrl(`https://${ip}/`, settings, banned, visited, sig, httpsMs, sid, cfg);
             } catch (err) {
               if (!cfg.ipHttpFallback || sig.aborted) throw err;
-              return await probeUrl(`http://${ip}/`, settings, banned, visited, sig, cfg.ipHttpTimeoutMs, sid, cfg);
+              return await probeUrl(`http://${ip}/`, settings, banned, visited, sig, httpMs, sid, cfg);
             }
-          })
-        );
+          });
+        });
         if (winner) return winner;
       }
       if (!outerSignal.aborted) await saveSearchStats(checked, misses, false);
@@ -1139,18 +1739,20 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
           candidates.push(dom);
         }
       }
-      const winner = await race(candidates.length, (sig) => {
+      const winner = await raceBatch(candidates.length, (sig, batchWaitMs) => {
+        const tMs = kind === "preload" ? batchWaitMs : cfg.probeTimeoutMs;
         const tasks = candidates.map(async (d) => {
           try {
-            return await probeUrl(`https://${d}/`, settings, banned, visited, sig, cfg.probeTimeoutMs, sid, cfg);
+            return await probeUrl(`https://${d}/`, settings, banned, visited, sig, tMs, sid, cfg);
           } catch (err) {
             if (!cfg.genHttpFallback || sig.aborted) throw err;
-            return await probeUrl(`http://${d}/`, settings, banned, visited, sig, cfg.probeTimeoutMs, sid, cfg);
+            return await probeUrl(`http://${d}/`, settings, banned, visited, sig, tMs, sid, cfg);
           }
         });
         if (settings.timeMachine && cfg.archivePerBatch > 0) {
+          const archCfg = kind === "preload" ? { ...cfg, cdxTimeoutMs: batchWaitMs } : cfg;
           for (const d of candidates.slice(0, cfg.archivePerBatch)) {
-            tasks.push(probeArchive(d, settings, banned, visited, sig, sid, cfg));
+            tasks.push(probeArchive(d, settings, banned, visited, sig, sid, archCfg));
           }
         }
         return tasks;
@@ -1163,18 +1765,36 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
     emitMonitor("search-empty", { searchId: sid, checked, misses, aborted: outerSignal.aborted });
     return null;
   } finally {
+    activePreloadFlush = null;
     if (monitorState.searchId === sid) monitorState.active = false;
     broadcastMonitorState();
   }
 }
 
+function clearPreloadTimer() {
+  if (preloadTimer) {
+    clearTimeout(preloadTimer);
+    preloadTimer = null;
+  }
+}
+
+function schedulePreload(delayMs) {
+  clearPreloadTimer();
+  preloadTimer = setTimeout(() => {
+    preloadTimer = null;
+    if (!jumping) startPreload();
+  }, delayMs);
+}
+
 function invalidatePreload(manual = false) {
+  clearPreloadTimer();
   const hadPreload = Boolean(preload.ready || preload.pending);
   preload.gen++;
   preload.ready = null;
   preload.ctrl?.abort();
   preload.ctrl = null;
   preload.pending = null;
+  activePreloadFlush = null;
   if (hadPreload) {
     emitMonitor(manual ? "preload-cleared" : "preload-invalidated", {});
   }
@@ -1182,6 +1802,7 @@ function invalidatePreload(manual = false) {
 }
 
 function stopSearch() {
+  clearPreloadTimer();
   let stopped = false;
   if (jumpCtrl) {
     jumpCtrl.abort();
@@ -1192,6 +1813,7 @@ function stopSearch() {
     preload.ctrl.abort();
     preload.pending = null;
     preload.ctrl = null;
+    activePreloadFlush = null;
     stopped = true;
   }
   if (stopped) {
@@ -1201,7 +1823,8 @@ function stopSearch() {
 }
 
 function startPreload() {
-  if (preload.pending || preload.ready) return;
+  clearPreloadTimer();
+  if (jumping || preload.pending || preload.ready) return;
   const gen = preload.gen;
   const ctrl = new AbortController();
   preload.ctrl = ctrl;
@@ -1216,13 +1839,14 @@ function startPreload() {
       hit = await findSite(settings, ctrl.signal, "preload", cfg);
       if (gen === preload.gen && hit) {
         preload.ready = hit;
-        emitMonitor("preload-ready", { url: hit.url, host: hit.host });
+        emitMonitor("preload-ready", { url: hit.url, host: hit.host, cfChallenge: Boolean(hit.cfChallenge) });
       }
       return hit;
     } finally {
       if (gen === preload.gen) {
         preload.pending = null;
         preload.ctrl = null;
+        activePreloadFlush = null;
         if (!hit && !ctrl.signal.aborted) emitMonitor("preload-end", { found: false });
       }
       broadcastMonitorState();
@@ -1232,8 +1856,9 @@ function startPreload() {
 }
 
 async function openAndRecord(result, tab, settings, cfg) {
-  const { visitedDomains, stats: prevStats } = await browser.storage.local.get({
+  const { visitedDomains, jumpHistory, stats: prevStats } = await browser.storage.local.get({
     visitedDomains: [],
+    jumpHistory: [],
     stats: DEFAULTS.stats
   });
 
@@ -1252,30 +1877,138 @@ async function openAndRecord(result, tab, settings, cfg) {
     }
   }
 
-  await browser.storage.local.set(patch);
-
   const url = settings.googleTranslate
     ? buildTranslateUrl(result.url, settings.translateLang)
     : result.url;
 
+  let targetTabId = null;
+  let opened = false;
   if (settings.openInCurrentTab && tab?.id) {
     try {
-      await browser.tabs.update(tab.id, { url });
-      return;
+      const updated = await browser.tabs.update(tab.id, { url });
+      targetTabId = updated?.id ?? tab.id;
+      opened = true;
     } catch {}
   }
-  await browser.tabs.create({ url });
+  if (!opened) {
+    const created = await browser.tabs.create({ url });
+    targetTabId = created?.id ?? null;
+  }
+
+  const nextHistory = Array.isArray(jumpHistory) ? jumpHistory.slice() : [];
+  nextHistory.push({
+    url,
+    host: result.host || extractTargetHost(url),
+    tabId: targetTabId
+  });
+  if (nextHistory.length > 100) {
+    nextHistory.splice(0, nextHistory.length - 100);
+  }
+  patch.jumpHistory = nextHistory;
+
+  await browser.storage.local.set(patch);
+  await syncBackMenu(nextHistory.length > 0);
+}
+
+async function jumpBack(tab) {
+  const { jumpHistory, bannedDomains } = await browser.storage.local.get({
+    jumpHistory: [],
+    bannedDomains: []
+  });
+  if (!Array.isArray(jumpHistory) || !jumpHistory.length) return;
+
+  const banned = new Set(bannedDomains.map(normalizeHost));
+  const tabNorm = tab?.url && /^https?:\/\//i.test(tab.url) ? normalizeUrl(tab.url) : "";
+  const tabHost = tab?.url && /^https?:\/\//i.test(tab.url) ? extractTargetHost(tab.url) : "";
+
+  const entries = jumpHistory
+    .map((item) => {
+      if (typeof item === "string") {
+        return { url: item, host: extractTargetHost(item), tabId: null };
+      }
+      if (item && typeof item.url === "string") {
+        return {
+          url: item.url,
+          host: item.host || extractTargetHost(item.url),
+          tabId: item.tabId ?? null
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+
+  if (!entries.length) return;
+
+  let currentIdx = -1;
+  if (tabNorm || tabHost) {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if ((tabNorm && normalizeUrl(entries[i].url) === tabNorm) || (tabHost && entries[i].host === tabHost)) {
+        currentIdx = i;
+        break;
+      }
+    }
+  }
+  if (currentIdx === -1 && tab?.id != null) {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i].tabId === tab.id) {
+        currentIdx = i;
+        break;
+      }
+    }
+  }
+
+  const candidateStack = currentIdx !== -1 ? entries.slice(0, currentIdx) : entries.slice();
+  while (candidateStack.length) {
+    const top = candidateStack[candidateStack.length - 1];
+    if (top.host && banned.has(top.host)) {
+      candidateStack.pop();
+      continue;
+    }
+    break;
+  }
+
+  if (!candidateStack.length) return;
+
+  const target = candidateStack[candidateStack.length - 1];
+  let targetTabId = tab?.id ?? null;
+
+  if (tab?.id) {
+    try {
+      const updated = await browser.tabs.update(tab.id, { url: target.url });
+      targetTabId = updated?.id ?? tab.id;
+    } catch {
+      const created = await browser.tabs.create({ url: target.url });
+      targetTabId = created?.id ?? null;
+    }
+  } else {
+    const created = await browser.tabs.create({ url: target.url });
+    targetTabId = created?.id ?? null;
+  }
+
+  candidateStack[candidateStack.length - 1] = {
+    url: target.url,
+    host: target.host || extractTargetHost(target.url),
+    tabId: targetTabId
+  };
+
+  await browser.storage.local.set({ jumpHistory: candidateStack });
+  await syncBackMenu(candidateStack.length > 0);
+  emitMonitor("jump-back", { url: target.url });
 }
 
 async function performJump(tab) {
   if (jumping) return;
+  clearPreloadTimer();
   jumping = true;
+  activeJumpRetry = cachedRetryUntilFound;
   const ctrl = new AbortController();
   jumpCtrl = ctrl;
 
   try {
-    const settings = await browser.storage.local.get(DEFAULTS);
-    const cfg = resolveRuntimeCfg(settings);
+    let settings = await browser.storage.local.get(DEFAULTS);
+    activeJumpRetry = Boolean(settings.retryUntilFound);
+    cachedRetryUntilFound = activeJumpRetry;
+    let cfg = resolveRuntimeCfg(settings);
     maxMonitorHistory = cfg.monitorMaxHistory;
 
     if (settings.preloadEnabled && preload.ready) {
@@ -1284,7 +2017,7 @@ async function performJump(tab) {
       await browser.browserAction.setBadgeText({ text: "" });
       emitMonitor("jump-preload-hit", { url: ready.url, host: ready.host });
       await openAndRecord(ready, tab, settings, cfg);
-      setTimeout(startPreload, cfg.preloadDelayMs);
+      schedulePreload(cfg.preloadDelayMs);
       return;
     }
 
@@ -1295,6 +2028,7 @@ async function performJump(tab) {
     let result = null;
     if (settings.preloadEnabled && preload.pending) {
       emitMonitor("jump-wait-preload", {});
+      activePreloadFlush?.();
       result = await preload.pending;
       if (preload.ready) {
         result = preload.ready;
@@ -1302,8 +2036,22 @@ async function performJump(tab) {
       }
     }
 
-    if (!result && !ctrl.signal.aborted) {
+    let attempt = 0;
+    while (!result && !ctrl.signal.aborted) {
+      if (attempt > 0) {
+        emitMonitor("search-retry", { attempt: attempt + 1 });
+        const ok = await waitAbortable(ctrl.signal, 400);
+        if (!ok) break;
+        settings = await browser.storage.local.get(DEFAULTS);
+        activeJumpRetry = Boolean(settings.retryUntilFound);
+        cachedRetryUntilFound = activeJumpRetry;
+        if (!activeJumpRetry) break;
+        cfg = resolveRuntimeCfg(settings);
+        maxMonitorHistory = cfg.monitorMaxHistory;
+      }
+      attempt++;
       result = await findSite(settings, ctrl.signal, "jump", cfg);
+      if (!result && !settings.retryUntilFound) break;
     }
 
     if (ctrl.signal.aborted) {
@@ -1319,7 +2067,7 @@ async function performJump(tab) {
         translated: settings.googleTranslate
       });
       await openAndRecord(result, tab, settings, cfg);
-      if (settings.preloadEnabled) setTimeout(startPreload, cfg.preloadDelayMs);
+      if (settings.preloadEnabled) schedulePreload(cfg.preloadDelayMs);
     } else {
       emitMonitor("jump-failed", {});
       await browser.browserAction.setBadgeBackgroundColor({ color: "#ef4444" });
@@ -1329,18 +2077,35 @@ async function performJump(tab) {
   } finally {
     if (jumpCtrl === ctrl) jumpCtrl = null;
     jumping = false;
+    activeJumpRetry = false;
     broadcastMonitorState();
   }
 }
+
+browser.storage.local.get({ retryUntilFound: false }).then((d) => {
+  cachedRetryUntilFound = Boolean(d.retryUntilFound);
+});
 
 browser.storage.onChanged.addListener((changes) => {
   const keys = Object.keys(changes);
   if (keys.some((k) => PRELOAD_RESET_KEYS.has(k))) invalidatePreload(false);
   if ("uiLang" in changes || "customLocale" in changes) syncMenus(false);
+  if ("retryUntilFound" in changes) {
+    cachedRetryUntilFound = Boolean(changes.retryUntilFound.newValue);
+  }
+  if ("jumpHistory" in changes) {
+    const next = changes.jumpHistory.newValue;
+    syncBackMenu(Array.isArray(next) && next.length > 0);
+  }
 });
 
 if (browser.contextMenus) {
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (info.menuItemId === "jump-back") {
+      await jumpBack(tab);
+      return;
+    }
+
     if (info.menuItemId === "open-settings") {
       browser.runtime.openOptionsPage();
       return;
@@ -1376,6 +2141,12 @@ if (browser.contextMenus) {
   });
 }
 
-browser.browserAction.onClicked.addListener(performJump);
+browser.browserAction.onClicked.addListener((tab) => {
+  if (jumping && (activeJumpRetry || cachedRetryUntilFound)) {
+    stopSearch();
+    return;
+  }
+  performJump(tab);
+});
 
 syncMenus(true);

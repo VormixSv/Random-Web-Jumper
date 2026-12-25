@@ -1,3 +1,12 @@
+const REGION_TLDS = {
+  classic: "com org net info biz io dev app co".split(" "),
+  europe: "de uk fr nl ch se fi no dk es pt pl cz at be ie gr hu ro bg it is".split(" "),
+  cis: "ru su ua by kz uz am ge md az".split(" "),
+  asia: "jp kr cn tw hk sg in id vn th my ph".split(" "),
+  americas: "us ca mx br ar cl pe au nz".split(" "),
+  exotic: "tv gg ai fm am to ly ws cc xyz club art me top site online pro live".split(" ")
+};
+
 const DEV_DEFAULTS = {
   probeTimeoutMs: 3000,
   ipHttpsTimeoutMs: 1800,
@@ -6,6 +15,11 @@ const DEV_DEFAULTS = {
   cdxTimeoutMs: 4500,
   ctSthTimeoutMs: 2500,
   ctEntriesTimeoutMs: 3500,
+  jumpGraceMinMs: 400,
+  jumpGraceMaxMs: 900,
+  jumpMaxCandidates: 5,
+  preloadTimeoutMinMs: 2500,
+  preloadTimeoutMaxMs: 5500,
   genBatchSize: 10,
   genMaxBatches: 14,
   genHttpFallback: false,
@@ -18,7 +32,7 @@ const DEV_DEFAULTS = {
   sslMaxLogs: 6,
   sslTargetCount: 15,
   sslEntriesPerLog: 30,
-  sslMaxOffset: 20000,
+  sslMaxOffset: 0,
   minHtmlLength: 400,
   htmlReadLimit: 16384,
   deepReadLimit: 49152,
@@ -41,6 +55,7 @@ const SETTING_DEFAULTS = {
   sourceMode: "ssl",
   randomness: 50,
   region: "all",
+  regionZones: {},
   openInCurrentTab: true,
   googleTranslate: false,
   translateLang: "en",
@@ -49,6 +64,9 @@ const SETTING_DEFAULTS = {
   deepJump: false,
   timeMachine: false,
   uncensored: false,
+  allowCloudflare: true,
+  filterRedirects: true,
+  retryUntilFound: false,
   devMode: false,
   devOptions: { ...DEV_DEFAULTS }
 };
@@ -76,6 +94,9 @@ const CHECKBOX_KEYS = [
   "deepJump",
   "timeMachine",
   "uncensored",
+  "allowCloudflare",
+  "filterRedirects",
+  "retryUntilFound",
   "devMode"
 ];
 
@@ -87,6 +108,11 @@ const DEV_NUMBER_KEYS = [
   "cdxTimeoutMs",
   "ctSthTimeoutMs",
   "ctEntriesTimeoutMs",
+  "jumpGraceMinMs",
+  "jumpGraceMaxMs",
+  "jumpMaxCandidates",
+  "preloadTimeoutMinMs",
+  "preloadTimeoutMaxMs",
   "genBatchSize",
   "genMaxBatches",
   "ipBatchSize",
@@ -126,6 +152,7 @@ let strings = {};
 let languages = { en: "English" };
 let baseEnLocale = null;
 let toastTimer = null;
+let regionZonesState = {};
 
 function showToast(text, isError = false) {
   const bar = $("statusBar");
@@ -202,6 +229,43 @@ function renderLangControls(uiLang, hasCustom) {
   $("removeCustomLangBtn").classList.toggle("hidden", !hasCustom);
 }
 
+function renderSubregions(region) {
+  const box = $("subregionBox");
+  const grid = $("subregionGrid");
+  const warn = $("subregionWarn");
+  const zones = REGION_TLDS[region];
+
+  if (!zones) {
+    box.classList.add("hidden");
+    grid.innerHTML = "";
+    warn.classList.add("hidden");
+    return;
+  }
+
+  box.classList.remove("hidden");
+  grid.innerHTML = "";
+
+  const saved = regionZonesState[region];
+  const selected = Array.isArray(saved) ? new Set(saved) : new Set(zones);
+  const frag = document.createDocumentFragment();
+
+  for (const zone of zones) {
+    const label = document.createElement("label");
+    label.className = "zone-chip";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = zone;
+    cb.checked = selected.has(zone);
+
+    label.append(cb, `.${zone}`);
+    frag.appendChild(label);
+  }
+
+  grid.appendChild(frag);
+  warn.classList.toggle("hidden", selected.size > 0);
+}
+
 function renderDevOptions(devOptions) {
   const d = { ...DEV_DEFAULTS, ...(devOptions || {}) };
   for (const key of DEV_NUMBER_KEYS) {
@@ -231,6 +295,14 @@ function collectDevOptions() {
   if (out.archiveYearTo < out.archiveYearFrom) {
     out.archiveYearTo = out.archiveYearFrom;
     $("dev_archiveYearTo").value = out.archiveYearTo;
+  }
+  if (out.jumpGraceMaxMs < out.jumpGraceMinMs) {
+    out.jumpGraceMaxMs = out.jumpGraceMinMs;
+    $("dev_jumpGraceMaxMs").value = out.jumpGraceMaxMs;
+  }
+  if (out.preloadTimeoutMaxMs < out.preloadTimeoutMinMs) {
+    out.preloadTimeoutMaxMs = out.preloadTimeoutMinMs;
+    $("dev_preloadTimeoutMaxMs").value = out.preloadTimeoutMaxMs;
   }
   for (const key of DEV_CHECKBOX_KEYS) {
     out[key] = $(`dev_${key}`).checked;
@@ -309,6 +381,9 @@ async function init() {
   $("slider").value = data.randomness;
   $("regionSelect").value = data.region;
   $("translateLang").value = data.translateLang;
+  regionZonesState = data.regionZones && typeof data.regionZones === "object"
+    ? { ...data.regionZones }
+    : {};
 
   for (const key of CHECKBOX_KEYS) {
     $(key).checked = Boolean(data[key]);
@@ -316,6 +391,7 @@ async function init() {
 
   $("devCard").classList.toggle("hidden", !data.devMode);
   renderDevOptions(data.devOptions);
+  renderSubregions(data.region);
 
   renderLangControls(data.uiLang, Boolean(data.customLocale));
   applyTranslations();
@@ -332,6 +408,7 @@ async function saveSettings() {
     sourceMode: mode,
     randomness,
     region: $("regionSelect").value,
+    regionZones: { ...regionZonesState },
     translateLang: $("translateLang").value,
     devOptions: collectDevOptions()
   };
@@ -410,7 +487,45 @@ for (const radio of document.querySelectorAll('input[name="sourceMode"]')) {
   radio.addEventListener("change", saveSettings);
 }
 $("slider").addEventListener("input", saveSettings);
-for (const id of ["regionSelect", "translateLang", ...CHECKBOX_KEYS]) {
+
+$("regionSelect").addEventListener("change", () => {
+  renderSubregions($("regionSelect").value);
+  saveSettings();
+});
+
+$("subregionGrid").addEventListener("change", () => {
+  const region = $("regionSelect").value;
+  const zones = REGION_TLDS[region];
+  if (!zones) return;
+  const checked = [...$("subregionGrid").querySelectorAll("input:checked")].map((i) => i.value);
+  if (checked.length === zones.length) {
+    delete regionZonesState[region];
+  } else {
+    regionZonesState[region] = checked;
+  }
+  $("subregionWarn").classList.toggle("hidden", checked.length > 0);
+  saveSettings();
+});
+
+$("subregionAllBtn").addEventListener("click", () => {
+  const region = $("regionSelect").value;
+  if (!REGION_TLDS[region]) return;
+  delete regionZonesState[region];
+  for (const cb of $("subregionGrid").querySelectorAll("input")) cb.checked = true;
+  $("subregionWarn").classList.add("hidden");
+  saveSettings();
+});
+
+$("subregionNoneBtn").addEventListener("click", () => {
+  const region = $("regionSelect").value;
+  if (!REGION_TLDS[region]) return;
+  regionZonesState[region] = [];
+  for (const cb of $("subregionGrid").querySelectorAll("input")) cb.checked = false;
+  $("subregionWarn").classList.remove("hidden");
+  saveSettings();
+});
+
+for (const id of ["translateLang", ...CHECKBOX_KEYS]) {
   $(id).addEventListener("change", saveSettings);
 }
 for (const key of [...DEV_NUMBER_KEYS, ...DEV_CHECKBOX_KEYS, ...DEV_TEXT_KEYS]) {
@@ -430,8 +545,10 @@ $("resetVisitedBtn").addEventListener("click", async () => {
 
 $("resetAllBtn").addEventListener("click", async () => {
   if (!confirm(strings.confirmResetAll || "Reset all settings to default?")) return;
+  regionZonesState = {};
   await browser.storage.local.set({
     ...SETTING_DEFAULTS,
+    regionZones: {},
     devOptions: { ...DEV_DEFAULTS }
   });
   await init();
