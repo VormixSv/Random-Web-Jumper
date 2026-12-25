@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Random Web Jumper — Settings</title>
   <style>
     :root {
@@ -56,6 +57,13 @@
       flex-wrap: wrap;
     }
 
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
     h1 {
       margin: 0;
       font-size: 1.5rem;
@@ -74,6 +82,18 @@
       font-weight: 600;
     }
 
+    button.primary {
+      background: var(--accent-bg);
+      border-color: var(--accent);
+      color: var(--accent-heading);
+      font-weight: 600;
+    }
+
+    button.primary:hover {
+      background: var(--accent);
+      color: #fff;
+    }
+
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -85,6 +105,19 @@
       margin: 0 0 12px;
       font-size: 1.05rem;
       color: var(--accent-heading);
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .card-head h2 {
+      margin: 0;
     }
 
     .row {
@@ -107,7 +140,7 @@
       cursor: pointer;
     }
 
-    select, input[type="text"] {
+    select, input[type="text"], input[type="number"] {
       background: var(--field);
       color: var(--text);
       border: 1px solid var(--border-strong);
@@ -204,6 +237,7 @@
     .inline-sub {
       margin-left: 24px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
       font-size: 0.88rem;
@@ -214,6 +248,91 @@
       width: auto;
       padding: 5px 8px;
       font-size: 0.86rem;
+    }
+
+    .dev-note {
+      margin: 0 0 14px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+      font-size: 0.83rem;
+    }
+
+    .dev-section {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .dev-section:first-of-type {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: 0;
+    }
+
+    .dev-section h3 {
+      margin: 0 0 10px;
+      font-size: 0.9rem;
+      color: var(--text-soft);
+    }
+
+    .dev-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 10px;
+    }
+
+    .dev-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .dev-field.wide {
+      grid-column: 1 / -1;
+    }
+
+    .dev-field label {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .dev-field input[type="number"],
+    .dev-field input[type="text"] {
+      width: 100%;
+      padding: 6px 8px;
+      font-size: 0.88rem;
+    }
+
+    .dev-checks {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+    }
+
+    .dev-check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.84rem;
+      color: var(--text-soft);
+    }
+
+    .dev-check input {
+      accent-color: var(--accent);
+      margin: 0;
     }
 
     .stats-grid {
@@ -275,11 +394,15 @@
 
     .ban-input-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       margin-bottom: 10px;
     }
 
-    .ban-input-row input { flex: 1; }
+    .ban-input-row input {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
 
     .ban-list {
       display: flex;
@@ -318,6 +441,7 @@
       position: fixed;
       bottom: 16px;
       right: 20px;
+      max-width: calc(100vw - 32px);
       padding: 8px 14px;
       border-radius: 8px;
       background: var(--toast-bg);
@@ -338,7 +462,10 @@
   <div class="container">
     <div class="header-row">
       <h1 data-i18n="headerTitle">Random Web Jumper — Settings</h1>
-      <span class="version-badge" id="versionBadge">v3.3</span>
+      <div class="header-actions">
+        <button id="openMonitorBtn" class="primary" type="button" data-i18n="btnOpenMonitor">Live monitor</button>
+        <span class="version-badge" id="versionBadge">v3.4</span>
+      </div>
     </div>
 
     <div class="card">
@@ -477,11 +604,189 @@
             <small data-i18n="optUncensoredDesc">If on, turns off the word filter for 18+, casinos, and gambling</small>
           </div>
         </label>
+
+        <label class="check-row">
+          <input id="devMode" type="checkbox">
+          <div>
+            <strong data-i18n="optDevMode">Developer mode (advanced limits & timeouts)</strong>
+            <small data-i18n="optDevModeDesc">Unlocks custom timeouts, batch limits, protocol fallbacks, HTML thresholds, and Wayback range. Disabling this turns off all overrides.</small>
+          </div>
+        </label>
       </div>
 
       <div class="btn-row actions">
         <button id="resetVisitedBtn" data-i18n="btnResetVisited">Clear visited history</button>
         <button id="resetAllBtn" class="danger" data-i18n="btnResetAll">Reset all settings to default</button>
+      </div>
+    </div>
+
+    <div class="card hidden" id="devCard">
+      <div class="card-head">
+        <h2 data-i18n="secDev">Developer Settings</h2>
+        <button id="resetDevBtn" class="danger" type="button" data-i18n="btnResetDev">Reset developer settings</button>
+      </div>
+      <div class="dev-note" data-i18n="devActiveNote">Active only while Developer mode is checked above. Unchecking disables these overrides immediately without deleting them.</div>
+
+      <div class="dev-section">
+        <h3 data-i18n="devGroupTimeouts">Timeouts (ms)</h3>
+        <div class="dev-grid">
+          <div class="dev-field">
+            <label for="dev_probeTimeoutMs" data-i18n="devProbeTimeout">Domain probe timeout (ms)</label>
+            <input id="dev_probeTimeoutMs" type="number" min="300" max="60000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_ipHttpsTimeoutMs" data-i18n="devIpHttpsTimeout">IP HTTPS timeout (ms)</label>
+            <input id="dev_ipHttpsTimeoutMs" type="number" min="300" max="60000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_ipHttpTimeoutMs" data-i18n="devIpHttpTimeout">IP HTTP timeout (ms)</label>
+            <input id="dev_ipHttpTimeoutMs" type="number" min="300" max="60000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_deepTimeoutMs" data-i18n="devDeepTimeout">Deep Jump page timeout (ms)</label>
+            <input id="dev_deepTimeoutMs" type="number" min="300" max="60000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_cdxTimeoutMs" data-i18n="devCdxTimeout">Wayback CDX timeout (ms)</label>
+            <input id="dev_cdxTimeoutMs" type="number" min="500" max="60000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_ctSthTimeoutMs" data-i18n="devCtSthTimeout">CT log STH timeout (ms)</label>
+            <input id="dev_ctSthTimeoutMs" type="number" min="500" max="60000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_ctEntriesTimeoutMs" data-i18n="devCtEntriesTimeout">CT log entries timeout (ms)</label>
+            <input id="dev_ctEntriesTimeoutMs" type="number" min="500" max="60000" step="100">
+          </div>
+        </div>
+      </div>
+
+      <div class="dev-section">
+        <h3 data-i18n="devGroupBatches">Concurrency & Search Limits</h3>
+        <div class="dev-grid">
+          <div class="dev-field">
+            <label for="dev_genBatchSize" data-i18n="devGenBatchSize">Generator batch size</label>
+            <input id="dev_genBatchSize" type="number" min="1" max="80">
+          </div>
+          <div class="dev-field">
+            <label for="dev_genMaxBatches" data-i18n="devGenMaxBatches">Generator max batches</label>
+            <input id="dev_genMaxBatches" type="number" min="1" max="150">
+          </div>
+          <div class="dev-field">
+            <label for="dev_ipBatchSize" data-i18n="devIpBatchSize">IP batch size</label>
+            <input id="dev_ipBatchSize" type="number" min="1" max="80">
+          </div>
+          <div class="dev-field">
+            <label for="dev_ipMaxBatches" data-i18n="devIpMaxBatches">IP max batches</label>
+            <input id="dev_ipMaxBatches" type="number" min="1" max="150">
+          </div>
+          <div class="dev-field">
+            <label for="dev_sslChunkSize" data-i18n="devSslChunkSize">SSL probe batch size</label>
+            <input id="dev_sslChunkSize" type="number" min="1" max="60">
+          </div>
+          <div class="dev-field">
+            <label for="dev_sslRounds" data-i18n="devSslRounds">SSL max rounds</label>
+            <input id="dev_sslRounds" type="number" min="1" max="30">
+          </div>
+          <div class="dev-field">
+            <label for="dev_sslMaxLogs" data-i18n="devSslMaxLogs">SSL CT logs per round</label>
+            <input id="dev_sslMaxLogs" type="number" min="1" max="30">
+          </div>
+          <div class="dev-field">
+            <label for="dev_sslTargetCount" data-i18n="devSslTargetCount">SSL target domain pool</label>
+            <input id="dev_sslTargetCount" type="number" min="1" max="200">
+          </div>
+          <div class="dev-field">
+            <label for="dev_sslEntriesPerLog" data-i18n="devSslEntriesPerLog">SSL entries per CT log</label>
+            <input id="dev_sslEntriesPerLog" type="number" min="5" max="256">
+          </div>
+          <div class="dev-field">
+            <label for="dev_sslMaxOffset" data-i18n="devSslMaxOffset">SSL max log offset</label>
+            <input id="dev_sslMaxOffset" type="number" min="50" max="5000000" step="100">
+          </div>
+        </div>
+      </div>
+
+      <div class="dev-section">
+        <h3 data-i18n="devGroupContent">HTML Validation & Protocols</h3>
+        <div class="dev-grid">
+          <div class="dev-field">
+            <label for="dev_minHtmlLength" data-i18n="devMinHtmlLength">Min HTML length (chars)</label>
+            <input id="dev_minHtmlLength" type="number" min="0" max="100000" step="50">
+          </div>
+          <div class="dev-field">
+            <label for="dev_htmlReadLimit" data-i18n="devHtmlReadLimit">HTML read limit (chars)</label>
+            <input id="dev_htmlReadLimit" type="number" min="512" max="524288" step="512">
+          </div>
+          <div class="dev-field">
+            <label for="dev_deepReadLimit" data-i18n="devDeepReadLimit">Deep Jump read limit (chars)</label>
+            <input id="dev_deepReadLimit" type="number" min="1024" max="1048576" step="1024">
+          </div>
+          <div class="dev-field">
+            <label for="dev_deepMaxCandidates" data-i18n="devDeepMaxCandidates">Deep Jump max links</label>
+            <input id="dev_deepMaxCandidates" type="number" min="1" max="500">
+          </div>
+        </div>
+        <div class="dev-checks">
+          <label class="dev-check">
+            <input id="dev_requireHtmlTag" type="checkbox">
+            <span data-i18n="devRequireHtmlTag">Require &lt;html&gt; / &lt;!doctype&gt;</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_skipParkedFilter" type="checkbox">
+            <span data-i18n="devSkipParkedFilter">Disable parked-domain filter</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_skipBlockedRedirects" type="checkbox">
+            <span data-i18n="devSkipBlockedRedirects">Allow registrar redirects</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_genHttpFallback" type="checkbox">
+            <span data-i18n="devGenHttpFallback">Generator: HTTP fallback</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_ipTryHttpFirst" type="checkbox">
+            <span data-i18n="devIpTryHttpFirst">IP Scanner: try HTTP first</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_ipHttpFallback" type="checkbox">
+            <span data-i18n="devIpHttpFallback">IP Scanner: allow HTTP fallback</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="dev-section">
+        <h3 data-i18n="devGroupMisc">Wayback, TLDs & Storage Limits</h3>
+        <div class="dev-grid">
+          <div class="dev-field">
+            <label for="dev_archiveYearFrom" data-i18n="devArchiveYearFrom">Wayback start year</label>
+            <input id="dev_archiveYearFrom" type="number" min="1996" max="2026">
+          </div>
+          <div class="dev-field">
+            <label for="dev_archiveYearTo" data-i18n="devArchiveYearTo">Wayback end year</label>
+            <input id="dev_archiveYearTo" type="number" min="1996" max="2026">
+          </div>
+          <div class="dev-field">
+            <label for="dev_archivePerBatch" data-i18n="devArchivePerBatch">Wayback tasks per batch</label>
+            <input id="dev_archivePerBatch" type="number" min="0" max="40">
+          </div>
+          <div class="dev-field">
+            <label for="dev_visitedHistoryLimit" data-i18n="devVisitedHistoryLimit">Max visited history size</label>
+            <input id="dev_visitedHistoryLimit" type="number" min="50" max="50000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_preloadDelayMs" data-i18n="devPreloadDelayMs">Preload delay after jump (ms)</label>
+            <input id="dev_preloadDelayMs" type="number" min="0" max="15000" step="50">
+          </div>
+          <div class="dev-field">
+            <label for="dev_monitorMaxHistory" data-i18n="devMonitorMaxHistory">Monitor event buffer size</label>
+            <input id="dev_monitorMaxHistory" type="number" min="50" max="2000" step="50">
+          </div>
+          <div class="dev-field wide">
+            <label for="dev_customTlds" data-i18n="devCustomTlds">Custom TLD override (comma-separated, overrides Region for Generator &amp; SSL)</label>
+            <input id="dev_customTlds" type="text" data-i18n-placeholder="devCustomTldsPlaceholder" placeholder="Example: su, to, art, museum">
+          </div>
+        </div>
       </div>
     </div>
 

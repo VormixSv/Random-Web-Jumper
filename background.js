@@ -1,3 +1,40 @@
+const DEV_DEFAULTS = {
+  probeTimeoutMs: 3000,
+  ipHttpsTimeoutMs: 1800,
+  ipHttpTimeoutMs: 2000,
+  deepTimeoutMs: 2200,
+  cdxTimeoutMs: 4500,
+  ctSthTimeoutMs: 2500,
+  ctEntriesTimeoutMs: 3500,
+  genBatchSize: 10,
+  genMaxBatches: 14,
+  genHttpFallback: false,
+  ipBatchSize: 16,
+  ipMaxBatches: 16,
+  ipTryHttpFirst: false,
+  ipHttpFallback: true,
+  sslChunkSize: 10,
+  sslRounds: 2,
+  sslMaxLogs: 6,
+  sslTargetCount: 15,
+  sslEntriesPerLog: 30,
+  sslMaxOffset: 20000,
+  minHtmlLength: 400,
+  htmlReadLimit: 16384,
+  deepReadLimit: 49152,
+  deepMaxCandidates: 60,
+  requireHtmlTag: true,
+  skipParkedFilter: false,
+  skipBlockedRedirects: false,
+  archiveYearFrom: 1998,
+  archiveYearTo: 2015,
+  archivePerBatch: 2,
+  customTlds: "",
+  visitedHistoryLimit: 5000,
+  preloadDelayMs: 300,
+  monitorMaxHistory: 250
+};
+
 const DEFAULTS = {
   uiLang: "en",
   customLocale: null,
@@ -12,6 +49,8 @@ const DEFAULTS = {
   deepJump: false,
   timeMachine: false,
   uncensored: false,
+  devMode: false,
+  devOptions: { ...DEV_DEFAULTS },
   visitedDomains: [],
   bannedDomains: [],
   stats: {
@@ -138,12 +177,14 @@ const NSFW_CJK_RE = /アダルトビデオ|エロ動画|無修正|オンライ�
 const MENU_ITEMS = [
   ["translate-current", "menuTranslate"],
   ["ban-and-jump", "menuBan"],
+  ["open-monitor", "menuMonitor"],
   ["open-settings", "menuSettings"]
 ];
 
 const PRELOAD_RESET_KEYS = new Set([
   "sourceMode", "randomness", "region", "preloadEnabled",
-  "noRepeats", "deepJump", "timeMachine", "uncensored", "bannedDomains"
+  "noRepeats", "deepJump", "timeMachine", "uncensored", "bannedDomains",
+  "devMode", "devOptions"
 ]);
 
 const SAN_OID = [0x06, 0x03, 0x55, 0x1d, 0x11];
@@ -151,6 +192,221 @@ const SAN_OID = [0x06, 0x03, 0x55, 0x1d, 0x11];
 const ctLogCache = { urls: null, expiresAt: 0 };
 const preload = { ready: null, pending: null, ctrl: null, gen: 0 };
 let jumping = false;
+let jumpCtrl = null;
+
+const monitorPorts = new Set();
+const monitorHistory = [];
+let maxMonitorHistory = 250;
+let monitorSeq = 0;
+let searchSeq = 0;
+const monitorState = {
+  active: false,
+  searchId: 0,
+  kind: "jump",
+  mode: null,
+  region: null,
+  randomness: 50,
+  batch: 0,
+  checked: 0,
+  misses: 0,
+  lastWinner: null
+};
+
+const clampNum = (val, min, max, fallback) => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+};
+
+function parseCustomTlds(raw) {
+  if (!raw || typeof raw !== "string") return [];
+  return [...new Set(
+    raw.toLowerCase()
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().replace(/^\.+/, ""))
+      .filter((s) => /^[a-z0-9-]{2,24}$/.test(s))
+  )];
+}
+
+function resolveRuntimeCfg(settings) {
+  if (!settings?.devMode) {
+    const rnd = settings?.randomness ?? 50;
+    return {
+      devActive: false,
+      probeTimeoutMs: 3000,
+      ipHttpsTimeoutMs: 1800,
+      ipHttpTimeoutMs: 2000,
+      deepTimeoutMs: 2200,
+      cdxTimeoutMs: 4500,
+      ctSthTimeoutMs: 2500,
+      ctEntriesTimeoutMs: 3500,
+      genBatchSize: rnd > 70 ? 14 : rnd > 30 ? 10 : 8,
+      genMaxBatches: rnd > 70 ? 22 : rnd > 30 ? 14 : 8,
+      genHttpFallback: false,
+      ipBatchSize: 16,
+      ipMaxBatches: 16,
+      ipTryHttpFirst: false,
+      ipHttpFallback: true,
+      sslChunkSize: 10,
+      sslRounds: 2,
+      sslMaxLogs: settings?.region === "all" ? 4 : 7,
+      sslTargetCount: settings?.region === "all" ? 15 : 8,
+      sslEntriesPerLog: 30,
+      sslMaxOffset: 20000,
+      minHtmlLength: 400,
+      htmlReadLimit: 16384,
+      deepReadLimit: 49152,
+      deepMaxCandidates: 60,
+      requireHtmlTag: true,
+      skipParkedFilter: false,
+      skipBlockedRedirects: false,
+      archiveYearFrom: 1998,
+      archiveYearTo: 2015,
+      archivePerBatch: 2,
+      customTlds: [],
+      visitedHistoryLimit: 5000,
+      preloadDelayMs: 300,
+      monitorMaxHistory: 250
+    };
+  }
+  const d = { ...DEV_DEFAULTS, ...(settings.devOptions || {}) };
+  const yFrom = clampNum(d.archiveYearFrom, 1996, 2026, 1998);
+  const yTo = clampNum(d.archiveYearTo, yFrom, 2026, Math.max(yFrom, 2015));
+  return {
+    devActive: true,
+    probeTimeoutMs: clampNum(d.probeTimeoutMs, 300, 60000, 3000),
+    ipHttpsTimeoutMs: clampNum(d.ipHttpsTimeoutMs, 300, 60000, 1800),
+    ipHttpTimeoutMs: clampNum(d.ipHttpTimeoutMs, 300, 60000, 2000),
+    deepTimeoutMs: clampNum(d.deepTimeoutMs, 300, 60000, 2200),
+    cdxTimeoutMs: clampNum(d.cdxTimeoutMs, 500, 60000, 4500),
+    ctSthTimeoutMs: clampNum(d.ctSthTimeoutMs, 500, 60000, 2500),
+    ctEntriesTimeoutMs: clampNum(d.ctEntriesTimeoutMs, 500, 60000, 3500),
+    genBatchSize: clampNum(d.genBatchSize, 1, 80, 10),
+    genMaxBatches: clampNum(d.genMaxBatches, 1, 150, 14),
+    genHttpFallback: Boolean(d.genHttpFallback),
+    ipBatchSize: clampNum(d.ipBatchSize, 1, 80, 16),
+    ipMaxBatches: clampNum(d.ipMaxBatches, 1, 150, 16),
+    ipTryHttpFirst: Boolean(d.ipTryHttpFirst),
+    ipHttpFallback: Boolean(d.ipHttpFallback),
+    sslChunkSize: clampNum(d.sslChunkSize, 1, 60, 10),
+    sslRounds: clampNum(d.sslRounds, 1, 30, 2),
+    sslMaxLogs: clampNum(d.sslMaxLogs, 1, 30, 6),
+    sslTargetCount: clampNum(d.sslTargetCount, 1, 200, 15),
+    sslEntriesPerLog: clampNum(d.sslEntriesPerLog, 5, 256, 30),
+    sslMaxOffset: clampNum(d.sslMaxOffset, 50, 5000000, 20000),
+    minHtmlLength: clampNum(d.minHtmlLength, 0, 100000, 400),
+    htmlReadLimit: clampNum(d.htmlReadLimit, 512, 524288, 16384),
+    deepReadLimit: clampNum(d.deepReadLimit, 1024, 1048576, 49152),
+    deepMaxCandidates: clampNum(d.deepMaxCandidates, 1, 500, 60),
+    requireHtmlTag: d.requireHtmlTag !== false,
+    skipParkedFilter: Boolean(d.skipParkedFilter),
+    skipBlockedRedirects: Boolean(d.skipBlockedRedirects),
+    archiveYearFrom: yFrom,
+    archiveYearTo: yTo,
+    archivePerBatch: clampNum(d.archivePerBatch, 0, 40, 2),
+    customTlds: parseCustomTlds(d.customTlds),
+    visitedHistoryLimit: clampNum(d.visitedHistoryLimit, 50, 50000, 5000),
+    preloadDelayMs: clampNum(d.preloadDelayMs, 0, 15000, 300),
+    monitorMaxHistory: clampNum(d.monitorMaxHistory, 50, 2000, 250)
+  };
+}
+
+function getMonitorSnapshotState() {
+  return {
+    ...monitorState,
+    jumping,
+    preloadReady: Boolean(preload.ready),
+    preloadPending: Boolean(preload.pending),
+    preloadUrl: preload.ready?.url || null
+  };
+}
+
+function broadcastMonitorState() {
+  const state = getMonitorSnapshotState();
+  for (const port of monitorPorts) {
+    try {
+      port.postMessage({ type: "state", state });
+    } catch {
+      monitorPorts.delete(port);
+    }
+  }
+}
+
+function emitMonitor(type, data = {}) {
+  const event = {
+    id: ++monitorSeq,
+    ts: Date.now(),
+    type,
+    ...data
+  };
+  monitorHistory.push(event);
+  if (monitorHistory.length > maxMonitorHistory) {
+    monitorHistory.splice(0, monitorHistory.length - maxMonitorHistory);
+  }
+  const state = getMonitorSnapshotState();
+  for (const port of monitorPorts) {
+    try {
+      port.postMessage({ type: "event", event, state });
+    } catch {
+      monitorPorts.delete(port);
+    }
+  }
+}
+
+function openExtensionPage(page) {
+  browser.tabs.create({ url: browser.runtime.getURL(page) }).catch(() => {});
+}
+
+browser.runtime.onConnect.addListener((port) => {
+  if (port.name !== "search-monitor") return;
+  monitorPorts.add(port);
+
+  try {
+    port.postMessage({
+      type: "snapshot",
+      events: monitorHistory,
+      state: getMonitorSnapshotState()
+    });
+  } catch {
+    monitorPorts.delete(port);
+    return;
+  }
+
+  port.onMessage.addListener((msg) => {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "clear") {
+      monitorHistory.length = 0;
+      const state = getMonitorSnapshotState();
+      for (const p of monitorPorts) {
+        try {
+          p.postMessage({ type: "cleared", state });
+        } catch {
+          monitorPorts.delete(p);
+        }
+      }
+      return;
+    }
+    if (msg.type === "start-jump") {
+      performJump(null);
+      return;
+    }
+    if (msg.type === "stop-search") {
+      stopSearch();
+      return;
+    }
+    if (msg.type === "start-preload") {
+      startPreload();
+      return;
+    }
+    if (msg.type === "clear-preload") {
+      invalidatePreload(true);
+    }
+  });
+
+  port.onDisconnect.addListener(() => {
+    monitorPorts.delete(port);
+  });
+});
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
@@ -273,6 +529,7 @@ async function getStrings() {
     actionTooltip: "Jump to a random website (Right-click for settings)",
     menuTranslate: "Translate this site with Google",
     menuBan: "Ban this site and jump next",
+    menuMonitor: "Live search monitor...",
     menuSettings: "Settings & stats..."
   };
   try {
@@ -301,6 +558,7 @@ async function getStrings() {
 async function syncMenus(rebuild) {
   const t = await getStrings();
   await browser.browserAction.setTitle({ title: t.actionTooltip });
+  if (!browser.contextMenus) return;
   if (rebuild) await browser.contextMenus.removeAll();
   for (const [id, key] of MENU_ITEMS) {
     if (rebuild) {
@@ -351,7 +609,10 @@ function pickNameByChaos(rnd) {
   return r < 15 ? makeSyllableWord() : makeChaosName(true);
 }
 
-function generateDomain(settings) {
+function generateDomain(settings, cfg) {
+  if (cfg.customTlds.length > 0) {
+    return `${pickNameByChaos(settings.randomness)}.${pick(cfg.customTlds)}`;
+  }
   const pool = REGION_TLDS[settings.region] || REGION_TLDS.all;
   const tld = settings.region === "all" && settings.randomness < 30 && Math.random() < 0.55
     ? pick(CLASSIC_MIX_TLDS)
@@ -394,7 +655,7 @@ async function readBodyHead(res, limit) {
   return text;
 }
 
-async function pickSubpage(baseUrl, html, parentSignal, settings, visited) {
+async function pickSubpage(baseUrl, html, parentSignal, settings, visited, cfg) {
   try {
     const base = new URL(baseUrl);
     const baseHost = normalizeHost(base.hostname);
@@ -402,7 +663,7 @@ async function pickSubpage(baseUrl, html, parentSignal, settings, visited) {
     const candidates = new Set();
 
     let m;
-    while ((m = re.exec(html)) !== null && candidates.size < 60) {
+    while ((m = re.exec(html)) !== null && candidates.size < cfg.deepMaxCandidates) {
       const raw = (m[1] || m[2] || "").trim();
       if (!raw || raw.startsWith("#") || /^(mailto|javascript|tel):/i.test(raw)) continue;
       try {
@@ -417,7 +678,7 @@ async function pickSubpage(baseUrl, html, parentSignal, settings, visited) {
     }
 
     if (!candidates.size) return baseUrl;
-    const link = linkedAbort(parentSignal, 2200);
+    const link = linkedAbort(parentSignal, cfg.deepTimeoutMs);
     try {
       const res = await fetch(pick([...candidates]), {
         method: "GET",
@@ -437,8 +698,12 @@ async function pickSubpage(baseUrl, html, parentSignal, settings, visited) {
   return baseUrl;
 }
 
-async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs = 3000) {
+async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, searchId, cfg) {
   const link = linkedAbort(batchSignal, timeoutMs);
+  const startedAt = Date.now();
+  let failReason = null;
+  let failDetail = "";
+  emitMonitor("probe-start", { searchId, url });
   try {
     const res = await fetch(url, {
       method: "GET",
@@ -447,55 +712,148 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs =
       cache: "no-store",
       signal: link.signal
     });
-    if (!res.ok) throw new Error();
+    if (!res.ok) {
+      failReason = "http";
+      failDetail = String(res.status);
+      throw new Error();
+    }
 
     const finalLower = res.url.toLowerCase();
-    if (BLOCKED_REDIRECT_HOSTS.some((h) => finalLower.includes(h))) throw new Error();
+    if (!cfg.skipBlockedRedirects && BLOCKED_REDIRECT_HOSTS.some((h) => finalLower.includes(h))) {
+      failReason = "blocked-redirect";
+      failDetail = res.url;
+      throw new Error();
+    }
 
     const host = extractTargetHost(res.url);
-    if (!isHostAllowed(host, settings, banned)) throw new Error();
+    if (!isHostAllowed(host, settings, banned)) {
+      failReason = "host-filtered";
+      failDetail = host;
+      throw new Error();
+    }
 
     const ct = (res.headers.get("content-type") || "").toLowerCase();
-    if (!ct.includes("text/html")) throw new Error();
+    if (!ct.includes("text/html")) {
+      failReason = "non-html";
+      failDetail = ct || "unknown";
+      throw new Error();
+    }
 
-    const html = await readBodyHead(res, settings.deepJump ? 49152 : 16384);
-    if (html.length < 400) throw new Error();
+    const html = await readBodyHead(res, settings.deepJump ? cfg.deepReadLimit : cfg.htmlReadLimit);
+    if (html.length < cfg.minHtmlLength) {
+      failReason = "too-short";
+      failDetail = String(html.length);
+      throw new Error();
+    }
 
     const lower = html.toLowerCase();
-    if (!lower.includes("<html") && !lower.includes("<!doctype")) throw new Error();
-    if (PARKED_PHRASES.some((p) => lower.includes(p))) throw new Error();
-    if (!settings.uncensored && isNsfwHtml(html)) throw new Error();
+    if (cfg.requireHtmlTag && !lower.includes("<html") && !lower.includes("<!doctype")) {
+      failReason = "not-html";
+      throw new Error();
+    }
+    if (!cfg.skipParkedFilter && PARKED_PHRASES.some((p) => lower.includes(p))) {
+      failReason = "parked";
+      throw new Error();
+    }
+    if (!settings.uncensored && isNsfwHtml(html)) {
+      failReason = "nsfw";
+      throw new Error();
+    }
 
     const dest = settings.deepJump
-      ? await pickSubpage(res.url, html, link.signal, settings, visited)
+      ? await pickSubpage(res.url, html, link.signal, settings, visited, cfg)
       : res.url;
 
-    if (!isUrlUnseen(dest, settings, visited)) throw new Error();
+    if (!isUrlUnseen(dest, settings, visited)) {
+      failReason = "visited";
+      failDetail = dest;
+      throw new Error();
+    }
+    if (settings.deepJump && dest !== res.url) {
+      emitMonitor("probe-deep", { searchId, url, rootUrl: res.url, destUrl: dest });
+    }
+    emitMonitor("probe-ok", {
+      searchId,
+      url,
+      destUrl: dest,
+      host,
+      ms: Date.now() - startedAt,
+      bytes: html.length
+    });
     return { url: dest, host };
+  } catch (err) {
+    if (!failReason) {
+      if (batchSignal?.aborted) failReason = "aborted";
+      else if (err?.name === "AbortError") failReason = "timeout";
+      else failReason = "network";
+    }
+    emitMonitor("probe-fail", {
+      searchId,
+      url,
+      reason: failReason,
+      detail: failDetail,
+      ms: Date.now() - startedAt
+    });
+    throw err;
   } finally {
     link.dispose();
   }
 }
 
-async function probeArchive(domain, settings, banned, visited, batchSignal) {
+async function probeArchive(domain, settings, banned, visited, batchSignal, searchId, cfg) {
   const host = normalizeHost(domain);
-  if (!isHostAllowed(host, settings, banned)) throw new Error();
+  const startedAt = Date.now();
+  let failReason = null;
+  emitMonitor("archive-start", { searchId, domain });
+  try {
+    if (!isHostAllowed(host, settings, banned)) {
+      failReason = "host-filtered";
+      throw new Error();
+    }
 
-  const cdxUrl =
-    `https://web.archive.org/cdx/search/cdx?url=${encodeURIComponent(domain)}` +
-    "&output=json&filter=statuscode:200&filter=mimetype:text/html" +
-    "&fl=timestamp,original&limit=10&from=19980101&to=20151231";
+    const cdxUrl =
+      `https://web.archive.org/cdx/search/cdx?url=${encodeURIComponent(domain)}` +
+      "&output=json&filter=statuscode:200&filter=mimetype:text/html" +
+      `&fl=timestamp,original&limit=10&from=${cfg.archiveYearFrom}0101&to=${cfg.archiveYearTo}1231`;
 
-  const rows = await getJson(cdxUrl, batchSignal, 4500);
-  if (!Array.isArray(rows) || rows.length < 2) throw new Error();
+    const rows = await getJson(cdxUrl, batchSignal, cfg.cdxTimeoutMs);
+    if (!Array.isArray(rows) || rows.length < 2) {
+      failReason = "cdx-empty";
+      throw new Error();
+    }
 
-  const unseen = rows.slice(1).filter((r) =>
-    isUrlUnseen(`https://web.archive.org/web/${r[0]}/${r[1]}`, settings, visited)
-  );
-  if (!unseen.length) throw new Error();
+    const unseen = rows.slice(1).filter((r) =>
+      isUrlUnseen(`https://web.archive.org/web/${r[0]}/${r[1]}`, settings, visited)
+    );
+    if (!unseen.length) {
+      failReason = "visited";
+      throw new Error();
+    }
 
-  const row = pick(unseen);
-  return { url: `https://web.archive.org/web/${row[0]}/${row[1]}`, host };
+    const row = pick(unseen);
+    const dest = `https://web.archive.org/web/${row[0]}/${row[1]}`;
+    emitMonitor("archive-ok", {
+      searchId,
+      domain,
+      url: dest,
+      host,
+      ms: Date.now() - startedAt
+    });
+    return { url: dest, host };
+  } catch (err) {
+    if (!failReason) {
+      if (batchSignal?.aborted) failReason = "aborted";
+      else if (err?.name === "AbortError") failReason = "timeout";
+      else failReason = "network";
+    }
+    emitMonitor("archive-fail", {
+      searchId,
+      domain,
+      reason: failReason,
+      ms: Date.now() - startedAt
+    });
+    throw err;
+  }
 }
 
 function readDerLen(bytes, pos) {
@@ -585,23 +943,32 @@ async function getCtLogs(signal) {
   return fallback;
 }
 
-async function fetchCtDomains(settings, banned, visited, signal) {
+async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg) {
+  emitMonitor("ssl-logs-start", { searchId, region: settings.region });
   const logs = shuffle(await getCtLogs(signal));
-  const allowedTlds = settings.region === "all" ? null : new Set(REGION_TLDS[settings.region]);
+  const allowedTlds = cfg.customTlds.length > 0
+    ? new Set(cfg.customTlds)
+    : settings.region === "all" ? null : new Set(REGION_TLDS[settings.region]);
   const found = new Set();
-  const maxLogs = settings.region === "all" ? 4 : 7;
-  const targetCount = settings.region === "all" ? 15 : 8;
+  const maxLogs = cfg.sslMaxLogs;
+  const targetCount = cfg.sslTargetCount;
 
   for (let i = 0; i < logs.length && i < maxLogs && !signal.aborted; i++) {
     try {
-      const sth = await getJson(`${logs[i]}/ct/v1/get-sth`, signal, 2500);
+      emitMonitor("ssl-log-query", { searchId, logUrl: logs[i] });
+      const sth = await getJson(`${logs[i]}/ct/v1/get-sth`, signal, cfg.ctSthTimeoutMs);
       const size = Number(sth?.tree_size || 0);
-      if (size < 100) continue;
+      if (size < cfg.sslEntriesPerLog + 10) continue;
 
-      const offset = Math.floor(Math.random() * Math.min(20000, size - 35));
+      const maxRange = Math.max(1, size - cfg.sslEntriesPerLog - 5);
+      const offset = Math.floor(Math.random() * Math.min(cfg.sslMaxOffset, maxRange));
       const end = size - 1 - offset;
-      const start = Math.max(0, end - 29);
-      const entries = await getJson(`${logs[i]}/ct/v1/get-entries?start=${start}&end=${end}`, signal, 3500);
+      const start = Math.max(0, end - (cfg.sslEntriesPerLog - 1));
+      const entries = await getJson(
+        `${logs[i]}/ct/v1/get-entries?start=${start}&end=${end}`,
+        signal,
+        cfg.ctEntriesTimeoutMs
+      );
 
       for (const entry of entries?.entries || []) {
         if (!entry.leaf_input) continue;
@@ -612,10 +979,21 @@ async function fetchCtDomains(settings, banned, visited, signal) {
           if (canTryHost(normalizeHost(raw), settings, banned, visited)) found.add(raw);
         }
       }
+      emitMonitor("ssl-log-entries", {
+        searchId,
+        logUrl: logs[i],
+        treeSize: size,
+        start,
+        end,
+        poolSize: found.size
+      });
       if (found.size >= targetCount) break;
-    } catch {}
+    } catch {
+      emitMonitor("ssl-log-error", { searchId, logUrl: logs[i] });
+    }
   }
 
+  emitMonitor("ssl-pool-ready", { searchId, count: found.size });
   return shuffle([...found]);
 }
 
@@ -632,100 +1010,194 @@ async function saveSearchStats(checked, misses, found) {
   await browser.storage.local.set({ stats: s });
 }
 
-async function findSite(settings, outerSignal) {
+async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRuntimeCfg(settings)) {
+  maxMonitorHistory = cfg.monitorMaxHistory;
   const banned = new Set(settings.bannedDomains.map(normalizeHost));
   const visited = new Set(settings.visitedDomains.map((v) => (v.includes("://") ? normalizeUrl(v) : v)));
 
+  const sid = ++searchSeq;
   let checked = 0;
   let misses = 0;
+  let batchNum = 0;
+
+  monitorState.active = true;
+  monitorState.searchId = sid;
+  monitorState.kind = kind;
+  monitorState.mode = settings.sourceMode;
+  monitorState.region = cfg.customTlds.length ? cfg.customTlds.join(",") : settings.region;
+  monitorState.randomness = settings.randomness;
+  monitorState.batch = 0;
+  monitorState.checked = 0;
+  monitorState.misses = 0;
+
+  emitMonitor("search-start", {
+    searchId: sid,
+    kind,
+    mode: settings.sourceMode,
+    region: monitorState.region,
+    randomness: settings.randomness,
+    deepJump: settings.deepJump,
+    timeMachine: settings.timeMachine,
+    uncensored: settings.uncensored,
+    noRepeats: settings.noRepeats,
+    devMode: cfg.devActive
+  });
 
   const race = async (count, buildTasks) => {
     const batch = linkedAbort(outerSignal);
+    batchNum++;
+    monitorState.batch = batchNum;
+    emitMonitor("batch-start", { searchId: sid, batch: batchNum, count });
     try {
       checked += count;
       const winner = await Promise.any(buildTasks(batch.signal));
       batch.abort();
+      monitorState.active = false;
+      monitorState.checked = checked;
+      monitorState.misses = misses;
+      monitorState.lastWinner = winner.url;
+      emitMonitor("search-win", {
+        searchId: sid,
+        batch: batchNum,
+        url: winner.url,
+        host: winner.host,
+        checked,
+        misses
+      });
       await saveSearchStats(checked, misses, true);
       return winner;
     } catch {
       misses += count;
+      monitorState.checked = checked;
+      monitorState.misses = misses;
+      emitMonitor("batch-miss", { searchId: sid, batch: batchNum, checked, misses });
       return null;
     } finally {
       batch.dispose();
     }
   };
 
-  if (settings.sourceMode === "ssl") {
-    for (let round = 0; round < 2 && !outerSignal.aborted; round++) {
-      const pool = await fetchCtDomains(settings, banned, visited, outerSignal);
-      for (let i = 0; i < pool.length && !outerSignal.aborted; i += 10) {
-        const chunk = pool.slice(i, i + 10);
-        const winner = await race(chunk.length, (sig) =>
-          chunk.map((d) => probeUrl(`https://${d}/`, settings, banned, visited, sig, 3000))
+  try {
+    if (settings.sourceMode === "ssl") {
+      for (let round = 0; round < cfg.sslRounds && !outerSignal.aborted; round++) {
+        const pool = await fetchCtDomains(settings, banned, visited, outerSignal, sid, cfg);
+        if (!pool.length) {
+          emitMonitor("ssl-pool-empty", { searchId: sid, round: round + 1 });
+        }
+        for (let i = 0; i < pool.length && !outerSignal.aborted; i += cfg.sslChunkSize) {
+          const chunk = pool.slice(i, i + cfg.sslChunkSize);
+          const winner = await race(chunk.length, (sig) =>
+            chunk.map((d) => probeUrl(`https://${d}/`, settings, banned, visited, sig, cfg.probeTimeoutMs, sid, cfg))
+          );
+          if (winner) return winner;
+        }
+      }
+      if (!outerSignal.aborted) await saveSearchStats(checked, misses, false);
+      monitorState.active = false;
+      emitMonitor("search-empty", { searchId: sid, checked, misses, aborted: outerSignal.aborted });
+      return null;
+    }
+
+    if (settings.sourceMode === "ip") {
+      for (let i = 0; i < cfg.ipMaxBatches && !outerSignal.aborted; i++) {
+        const ips = [];
+        while (ips.length < cfg.ipBatchSize) {
+          const ip = generatePublicIPv4();
+          if (canTryHost(ip, settings, banned, visited)) ips.push(ip);
+        }
+        const winner = await race(ips.length, (sig) =>
+          ips.map(async (ip) => {
+            if (cfg.ipTryHttpFirst) {
+              try {
+                return await probeUrl(`http://${ip}/`, settings, banned, visited, sig, cfg.ipHttpTimeoutMs, sid, cfg);
+              } catch (err) {
+                if (sig.aborted) throw err;
+                return await probeUrl(`https://${ip}/`, settings, banned, visited, sig, cfg.ipHttpsTimeoutMs, sid, cfg);
+              }
+            }
+            try {
+              return await probeUrl(`https://${ip}/`, settings, banned, visited, sig, cfg.ipHttpsTimeoutMs, sid, cfg);
+            } catch (err) {
+              if (!cfg.ipHttpFallback || sig.aborted) throw err;
+              return await probeUrl(`http://${ip}/`, settings, banned, visited, sig, cfg.ipHttpTimeoutMs, sid, cfg);
+            }
+          })
         );
         if (winner) return winner;
       }
+      if (!outerSignal.aborted) await saveSearchStats(checked, misses, false);
+      monitorState.active = false;
+      emitMonitor("search-empty", { searchId: sid, checked, misses, aborted: outerSignal.aborted });
+      return null;
     }
-    if (!outerSignal.aborted) await saveSearchStats(checked, misses, false);
-    return null;
-  }
 
-  if (settings.sourceMode === "ip") {
-    for (let i = 0; i < 16 && !outerSignal.aborted; i++) {
-      const ips = [];
-      while (ips.length < 16) {
-        const ip = generatePublicIPv4();
-        if (canTryHost(ip, settings, banned, visited)) ips.push(ip);
-      }
-      const winner = await race(ips.length, (sig) =>
-        ips.map(async (ip) => {
-          try {
-            return await probeUrl(`https://${ip}/`, settings, banned, visited, sig, 1800);
-          } catch {
-            return await probeUrl(`http://${ip}/`, settings, banned, visited, sig, 2000);
-          }
-        })
-      );
-      if (winner) return winner;
-    }
-    if (!outerSignal.aborted) await saveSearchStats(checked, misses, false);
-    return null;
-  }
-
-  const rnd = settings.randomness;
-  const batchSize = rnd > 70 ? 14 : rnd > 30 ? 10 : 8;
-  const maxBatches = rnd > 70 ? 22 : rnd > 30 ? 14 : 8;
-
-  for (let i = 0; i < maxBatches && !outerSignal.aborted; i++) {
-    const candidates = [];
-    for (let guard = 0; candidates.length < batchSize && guard < 100; guard++) {
-      const dom = generateDomain(settings);
-      if (canTryHost(normalizeHost(dom), settings, banned, visited)) {
-        candidates.push(dom);
-      }
-    }
-    const winner = await race(candidates.length, (sig) => {
-      const tasks = candidates.map((d) => probeUrl(`https://${d}/`, settings, banned, visited, sig, 3000));
-      if (settings.timeMachine) {
-        for (const d of candidates.slice(0, 2)) {
-          tasks.push(probeArchive(d, settings, banned, visited, sig));
+    for (let i = 0; i < cfg.genMaxBatches && !outerSignal.aborted; i++) {
+      const candidates = [];
+      for (let guard = 0; candidates.length < cfg.genBatchSize && guard < cfg.genBatchSize * 12; guard++) {
+        const dom = generateDomain(settings, cfg);
+        if (canTryHost(normalizeHost(dom), settings, banned, visited)) {
+          candidates.push(dom);
         }
       }
-      return tasks;
-    });
-    if (winner) return winner;
-  }
+      const winner = await race(candidates.length, (sig) => {
+        const tasks = candidates.map(async (d) => {
+          try {
+            return await probeUrl(`https://${d}/`, settings, banned, visited, sig, cfg.probeTimeoutMs, sid, cfg);
+          } catch (err) {
+            if (!cfg.genHttpFallback || sig.aborted) throw err;
+            return await probeUrl(`http://${d}/`, settings, banned, visited, sig, cfg.probeTimeoutMs, sid, cfg);
+          }
+        });
+        if (settings.timeMachine && cfg.archivePerBatch > 0) {
+          for (const d of candidates.slice(0, cfg.archivePerBatch)) {
+            tasks.push(probeArchive(d, settings, banned, visited, sig, sid, cfg));
+          }
+        }
+        return tasks;
+      });
+      if (winner) return winner;
+    }
 
-  if (!outerSignal.aborted) await saveSearchStats(checked, misses, false);
-  return null;
+    if (!outerSignal.aborted) await saveSearchStats(checked, misses, false);
+    monitorState.active = false;
+    emitMonitor("search-empty", { searchId: sid, checked, misses, aborted: outerSignal.aborted });
+    return null;
+  } finally {
+    if (monitorState.searchId === sid) monitorState.active = false;
+    broadcastMonitorState();
+  }
 }
 
-function invalidatePreload() {
+function invalidatePreload(manual = false) {
+  const hadPreload = Boolean(preload.ready || preload.pending);
   preload.gen++;
   preload.ready = null;
   preload.ctrl?.abort();
   preload.ctrl = null;
   preload.pending = null;
+  if (hadPreload) {
+    emitMonitor(manual ? "preload-cleared" : "preload-invalidated", {});
+  }
+  broadcastMonitorState();
+}
+
+function stopSearch() {
+  let stopped = false;
+  if (jumpCtrl) {
+    jumpCtrl.abort();
+    stopped = true;
+  }
+  if (preload.ctrl) {
+    preload.gen++;
+    preload.ctrl.abort();
+    preload.pending = null;
+    preload.ctrl = null;
+    stopped = true;
+  }
+  if (stopped) {
+    emitMonitor("search-stopped", {});
+    broadcastMonitorState();
+  }
 }
 
 function startPreload() {
@@ -735,22 +1207,31 @@ function startPreload() {
   preload.ctrl = ctrl;
 
   preload.pending = (async () => {
+    let hit = null;
     try {
       const settings = await browser.storage.local.get(DEFAULTS);
       if (!settings.preloadEnabled || gen !== preload.gen) return null;
-      const hit = await findSite(settings, ctrl.signal);
-      if (gen === preload.gen && hit) preload.ready = hit;
+      const cfg = resolveRuntimeCfg(settings);
+      emitMonitor("preload-start", {});
+      hit = await findSite(settings, ctrl.signal, "preload", cfg);
+      if (gen === preload.gen && hit) {
+        preload.ready = hit;
+        emitMonitor("preload-ready", { url: hit.url, host: hit.host });
+      }
       return hit;
     } finally {
       if (gen === preload.gen) {
         preload.pending = null;
         preload.ctrl = null;
+        if (!hit && !ctrl.signal.aborted) emitMonitor("preload-end", { found: false });
       }
+      broadcastMonitorState();
     }
   })();
+  broadcastMonitorState();
 }
 
-async function openAndRecord(result, tab, settings) {
+async function openAndRecord(result, tab, settings, cfg) {
   const { visitedDomains, stats: prevStats } = await browser.storage.local.get({
     visitedDomains: [],
     stats: DEFAULTS.stats
@@ -764,7 +1245,9 @@ async function openAndRecord(result, tab, settings) {
     const norm = normalizeUrl(result.url);
     if (!visitedDomains.includes(norm)) {
       visitedDomains.push(norm);
-      if (visitedDomains.length > 5000) visitedDomains.splice(0, 500);
+      if (visitedDomains.length > cfg.visitedHistoryLimit) {
+        visitedDomains.splice(0, visitedDomains.length - cfg.visitedHistoryLimit);
+      }
       patch.visitedDomains = visitedDomains;
     }
   }
@@ -787,24 +1270,31 @@ async function openAndRecord(result, tab, settings) {
 async function performJump(tab) {
   if (jumping) return;
   jumping = true;
+  const ctrl = new AbortController();
+  jumpCtrl = ctrl;
 
   try {
     const settings = await browser.storage.local.get(DEFAULTS);
+    const cfg = resolveRuntimeCfg(settings);
+    maxMonitorHistory = cfg.monitorMaxHistory;
 
     if (settings.preloadEnabled && preload.ready) {
       const ready = preload.ready;
       preload.ready = null;
       await browser.browserAction.setBadgeText({ text: "" });
-      await openAndRecord(ready, tab, settings);
-      setTimeout(startPreload, 300);
+      emitMonitor("jump-preload-hit", { url: ready.url, host: ready.host });
+      await openAndRecord(ready, tab, settings, cfg);
+      setTimeout(startPreload, cfg.preloadDelayMs);
       return;
     }
 
     await browser.browserAction.setBadgeBackgroundColor({ color: "#f59e0b" });
     await browser.browserAction.setBadgeText({ text: "..." });
+    broadcastMonitorState();
 
     let result = null;
     if (settings.preloadEnabled && preload.pending) {
+      emitMonitor("jump-wait-preload", {});
       result = await preload.pending;
       if (preload.ready) {
         result = preload.ready;
@@ -812,59 +1302,79 @@ async function performJump(tab) {
       }
     }
 
-    if (!result) {
-      result = await findSite(settings, new AbortController().signal);
+    if (!result && !ctrl.signal.aborted) {
+      result = await findSite(settings, ctrl.signal, "jump", cfg);
+    }
+
+    if (ctrl.signal.aborted) {
+      await browser.browserAction.setBadgeText({ text: "" });
+      return;
     }
 
     if (result) {
       await browser.browserAction.setBadgeText({ text: "" });
-      await openAndRecord(result, tab, settings);
-      if (settings.preloadEnabled) setTimeout(startPreload, 300);
+      emitMonitor("jump-opened", {
+        url: result.url,
+        host: result.host,
+        translated: settings.googleTranslate
+      });
+      await openAndRecord(result, tab, settings, cfg);
+      if (settings.preloadEnabled) setTimeout(startPreload, cfg.preloadDelayMs);
     } else {
+      emitMonitor("jump-failed", {});
       await browser.browserAction.setBadgeBackgroundColor({ color: "#ef4444" });
       await browser.browserAction.setBadgeText({ text: "!" });
       setTimeout(() => browser.browserAction.setBadgeText({ text: "" }), 2500);
     }
   } finally {
+    if (jumpCtrl === ctrl) jumpCtrl = null;
     jumping = false;
+    broadcastMonitorState();
   }
 }
 
 browser.storage.onChanged.addListener((changes) => {
   const keys = Object.keys(changes);
-  if (keys.some((k) => PRELOAD_RESET_KEYS.has(k))) invalidatePreload();
+  if (keys.some((k) => PRELOAD_RESET_KEYS.has(k))) invalidatePreload(false);
   if ("uiLang" in changes || "customLocale" in changes) syncMenus(false);
 });
 
-browser.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === "open-settings") {
-    browser.runtime.openOptionsPage();
-    return;
-  }
-
-  if (info.menuItemId === "translate-current") {
-    if (tab?.id && tab.url && /^https?:\/\//i.test(tab.url)) {
-      const { translateLang } = await browser.storage.local.get({ translateLang: "en" });
-      await browser.tabs.update(tab.id, { url: buildTranslateUrl(tab.url, translateLang) });
+if (browser.contextMenus) {
+  browser.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (info.menuItemId === "open-settings") {
+      browser.runtime.openOptionsPage();
+      return;
     }
-    return;
-  }
 
-  if (info.menuItemId === "ban-and-jump") {
-    if (tab?.url && /^https?:\/\//i.test(tab.url)) {
-      const host = extractTargetHost(tab.url);
-      if (host) {
-        const { bannedDomains } = await browser.storage.local.get({ bannedDomains: [] });
-        if (!bannedDomains.includes(host)) {
-          bannedDomains.unshift(host);
-          await browser.storage.local.set({ bannedDomains });
-        }
-        if (preload.ready?.host === host) invalidatePreload();
+    if (info.menuItemId === "open-monitor") {
+      openExtensionPage("monitor.html");
+      return;
+    }
+
+    if (info.menuItemId === "translate-current") {
+      if (tab?.id && tab.url && /^https?:\/\//i.test(tab.url)) {
+        const { translateLang } = await browser.storage.local.get({ translateLang: "en" });
+        await browser.tabs.update(tab.id, { url: buildTranslateUrl(tab.url, translateLang) });
       }
+      return;
     }
-    performJump(tab);
-  }
-});
+
+    if (info.menuItemId === "ban-and-jump") {
+      if (tab?.url && /^https?:\/\//i.test(tab.url)) {
+        const host = extractTargetHost(tab.url);
+        if (host) {
+          const { bannedDomains } = await browser.storage.local.get({ bannedDomains: [] });
+          if (!bannedDomains.includes(host)) {
+            bannedDomains.unshift(host);
+            await browser.storage.local.set({ bannedDomains });
+          }
+          if (preload.ready?.host === host) invalidatePreload(false);
+        }
+      }
+      performJump(tab);
+    }
+  });
+}
 
 browser.browserAction.onClicked.addListener(performJump);
 

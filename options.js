@@ -1,3 +1,40 @@
+const DEV_DEFAULTS = {
+  probeTimeoutMs: 3000,
+  ipHttpsTimeoutMs: 1800,
+  ipHttpTimeoutMs: 2000,
+  deepTimeoutMs: 2200,
+  cdxTimeoutMs: 4500,
+  ctSthTimeoutMs: 2500,
+  ctEntriesTimeoutMs: 3500,
+  genBatchSize: 10,
+  genMaxBatches: 14,
+  genHttpFallback: false,
+  ipBatchSize: 16,
+  ipMaxBatches: 16,
+  ipTryHttpFirst: false,
+  ipHttpFallback: true,
+  sslChunkSize: 10,
+  sslRounds: 2,
+  sslMaxLogs: 6,
+  sslTargetCount: 15,
+  sslEntriesPerLog: 30,
+  sslMaxOffset: 20000,
+  minHtmlLength: 400,
+  htmlReadLimit: 16384,
+  deepReadLimit: 49152,
+  deepMaxCandidates: 60,
+  requireHtmlTag: true,
+  skipParkedFilter: false,
+  skipBlockedRedirects: false,
+  archiveYearFrom: 1998,
+  archiveYearTo: 2015,
+  archivePerBatch: 2,
+  customTlds: "",
+  visitedHistoryLimit: 5000,
+  preloadDelayMs: 300,
+  monitorMaxHistory: 250
+};
+
 const SETTING_DEFAULTS = {
   uiLang: "en",
   customLocale: null,
@@ -11,7 +48,9 @@ const SETTING_DEFAULTS = {
   noRepeats: true,
   deepJump: false,
   timeMachine: false,
-  uncensored: false
+  uncensored: false,
+  devMode: false,
+  devOptions: { ...DEV_DEFAULTS }
 };
 
 const STATS_DEFAULTS = {
@@ -36,8 +75,50 @@ const CHECKBOX_KEYS = [
   "noRepeats",
   "deepJump",
   "timeMachine",
-  "uncensored"
+  "uncensored",
+  "devMode"
 ];
+
+const DEV_NUMBER_KEYS = [
+  "probeTimeoutMs",
+  "ipHttpsTimeoutMs",
+  "ipHttpTimeoutMs",
+  "deepTimeoutMs",
+  "cdxTimeoutMs",
+  "ctSthTimeoutMs",
+  "ctEntriesTimeoutMs",
+  "genBatchSize",
+  "genMaxBatches",
+  "ipBatchSize",
+  "ipMaxBatches",
+  "sslChunkSize",
+  "sslRounds",
+  "sslMaxLogs",
+  "sslTargetCount",
+  "sslEntriesPerLog",
+  "sslMaxOffset",
+  "minHtmlLength",
+  "htmlReadLimit",
+  "deepReadLimit",
+  "deepMaxCandidates",
+  "archiveYearFrom",
+  "archiveYearTo",
+  "archivePerBatch",
+  "visitedHistoryLimit",
+  "preloadDelayMs",
+  "monitorMaxHistory"
+];
+
+const DEV_CHECKBOX_KEYS = [
+  "requireHtmlTag",
+  "skipParkedFilter",
+  "skipBlockedRedirects",
+  "genHttpFallback",
+  "ipTryHttpFirst",
+  "ipHttpFallback"
+];
+
+const DEV_TEXT_KEYS = ["customTlds"];
 
 const $ = (id) => document.getElementById(id);
 
@@ -121,6 +202,45 @@ function renderLangControls(uiLang, hasCustom) {
   $("removeCustomLangBtn").classList.toggle("hidden", !hasCustom);
 }
 
+function renderDevOptions(devOptions) {
+  const d = { ...DEV_DEFAULTS, ...(devOptions || {}) };
+  for (const key of DEV_NUMBER_KEYS) {
+    $(`dev_${key}`).value = d[key];
+  }
+  for (const key of DEV_CHECKBOX_KEYS) {
+    $(`dev_${key}`).checked = Boolean(d[key]);
+  }
+  for (const key of DEV_TEXT_KEYS) {
+    $(`dev_${key}`).value = d[key] || "";
+  }
+}
+
+function collectDevOptions() {
+  const out = {};
+  for (const key of DEV_NUMBER_KEYS) {
+    const el = $(`dev_${key}`);
+    const min = Number(el.min);
+    const max = Number(el.max);
+    let n = Math.round(Number(el.value));
+    if (!Number.isFinite(n)) n = DEV_DEFAULTS[key];
+    if (Number.isFinite(min)) n = Math.max(min, n);
+    if (Number.isFinite(max)) n = Math.min(max, n);
+    el.value = n;
+    out[key] = n;
+  }
+  if (out.archiveYearTo < out.archiveYearFrom) {
+    out.archiveYearTo = out.archiveYearFrom;
+    $("dev_archiveYearTo").value = out.archiveYearTo;
+  }
+  for (const key of DEV_CHECKBOX_KEYS) {
+    out[key] = $(`dev_${key}`).checked;
+  }
+  for (const key of DEV_TEXT_KEYS) {
+    out[key] = $(`dev_${key}`).value.trim();
+  }
+  return out;
+}
+
 function renderBanList(domains) {
   const list = $("banList");
   list.innerHTML = "";
@@ -191,8 +311,11 @@ async function init() {
   $("translateLang").value = data.translateLang;
 
   for (const key of CHECKBOX_KEYS) {
-    $(key).checked = data[key];
+    $(key).checked = Boolean(data[key]);
   }
+
+  $("devCard").classList.toggle("hidden", !data.devMode);
+  renderDevOptions(data.devOptions);
 
   renderLangControls(data.uiLang, Boolean(data.customLocale));
   applyTranslations();
@@ -209,12 +332,15 @@ async function saveSettings() {
     sourceMode: mode,
     randomness,
     region: $("regionSelect").value,
-    translateLang: $("translateLang").value
+    translateLang: $("translateLang").value,
+    devOptions: collectDevOptions()
   };
 
   for (const key of CHECKBOX_KEYS) {
     payload[key] = $(key).checked;
   }
+
+  $("devCard").classList.toggle("hidden", !payload.devMode);
 
   await browser.storage.local.set(payload);
   showToast(strings.msgSaved || "Saved");
@@ -233,6 +359,10 @@ async function addManualBan() {
   $("banInput").value = "";
   showToast(`${strings.msgBanned || "Banned:"} ${host}`);
 }
+
+$("openMonitorBtn").addEventListener("click", () => {
+  browser.tabs.create({ url: browser.runtime.getURL("monitor.html") });
+});
 
 $("uiLangSelect").addEventListener("change", async () => {
   const uiLang = $("uiLangSelect").value;
@@ -283,6 +413,15 @@ $("slider").addEventListener("input", saveSettings);
 for (const id of ["regionSelect", "translateLang", ...CHECKBOX_KEYS]) {
   $(id).addEventListener("change", saveSettings);
 }
+for (const key of [...DEV_NUMBER_KEYS, ...DEV_CHECKBOX_KEYS, ...DEV_TEXT_KEYS]) {
+  $(`dev_${key}`).addEventListener("change", saveSettings);
+}
+
+$("resetDevBtn").addEventListener("click", async () => {
+  renderDevOptions(DEV_DEFAULTS);
+  await browser.storage.local.set({ devOptions: { ...DEV_DEFAULTS } });
+  showToast(strings.msgDevReset || "Developer settings reset to default");
+});
 
 $("resetVisitedBtn").addEventListener("click", async () => {
   await browser.storage.local.set({ visitedDomains: [] });
@@ -291,7 +430,10 @@ $("resetVisitedBtn").addEventListener("click", async () => {
 
 $("resetAllBtn").addEventListener("click", async () => {
   if (!confirm(strings.confirmResetAll || "Reset all settings to default?")) return;
-  await browser.storage.local.set(SETTING_DEFAULTS);
+  await browser.storage.local.set({
+    ...SETTING_DEFAULTS,
+    devOptions: { ...DEV_DEFAULTS }
+  });
   await init();
   showToast(strings.msgAllReset || "All settings reset to default");
 });

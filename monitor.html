@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Random Web Jumper — Live Search Monitor</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f0f12;
+      --surface: #1c1c21;
+      --inset: #131317;
+      --border: #2e2e36;
+      --border-strong: #3f3f46;
+      --text: #f4f4f5;
+      --text-soft: #d4d4d8;
+      --muted: #a1a1aa;
+      --muted-dim: #71717a;
+      --accent: #6366f1;
+      --accent-light: #818cf8;
+      --accent-heading: #a5b4fc;
+      --accent-bg: #1e1e2e;
+      --btn: #27272a;
+      --danger-border: #7f1d1d;
+      --danger-text: #fca5a5;
+      --ok-bg: #14532d;
+      --ok-text: #86efac;
+      --warn-bg: #451a03;
+      --warn-text: #fcd34d;
+      --err-bg: #450a0a;
+      --err-text: #fca5a5;
+      --info-bg: #1e1b4b;
+      --info-text: #c7d2fe;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px 14px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      line-height: 1.45;
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+
+    .header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.35rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button {
+      background: var(--btn);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) { background: var(--border-strong); }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--accent-bg);
+      border-color: var(--accent);
+      color: var(--accent-heading);
+      font-weight: 600;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    button.danger {
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    button.danger:hover:not(:disabled) {
+      background: var(--danger-border);
+      color: #fff;
+    }
+
+    button.mini {
+      padding: 3px 8px;
+      font-size: 0.76rem;
+      border-radius: 6px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .card h2 {
+      margin: 0;
+      font-size: 1rem;
+      color: var(--accent-heading);
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+    }
+
+    .stat-box {
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    .stat-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .stat-label {
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .stat-label-only {
+      margin-bottom: 4px;
+    }
+
+    .stat-val {
+      font-size: 0.96rem;
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    .stat-val a {
+      color: var(--accent-light);
+      text-decoration: none;
+    }
+
+    .stat-val a:hover { text-decoration: underline; }
+
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      background: var(--btn);
+      color: var(--text-soft);
+    }
+
+    .state-pill.searching {
+      background: var(--warn-bg);
+      color: var(--warn-text);
+    }
+
+    .state-pill.disconnected {
+      background: var(--err-bg);
+      color: var(--err-text);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .state-pill.searching .dot {
+      animation: pulse 1s infinite ease-in-out;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.75); }
+    }
+
+    .active-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 8px;
+    }
+
+    .active-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .active-url {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text-soft);
+    }
+
+    .active-ms {
+      color: var(--warn-text);
+      flex-shrink: 0;
+    }
+
+    .controls-inline {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      font-size: 0.84rem;
+      color: var(--text-soft);
+    }
+
+    .controls-inline label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    .controls-inline input { accent-color: var(--accent); }
+
+    .log-box {
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      max-height: 55vh;
+      min-height: 220px;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+    }
+
+    .log-box.hide-aborted .log-aborted {
+      display: none;
+    }
+
+    .log-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 4px 6px;
+      border-radius: 6px;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+
+    .log-row:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .log-time {
+      color: var(--muted-dim);
+      flex-shrink: 0;
+      font-size: 0.74rem;
+    }
+
+    .tag {
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      flex-shrink: 0;
+      text-transform: uppercase;
+    }
+
+    .tag-info { background: var(--info-bg); color: var(--info-text); }
+    .tag-ok { background: var(--ok-bg); color: var(--ok-text); }
+    .tag-warn { background: var(--warn-bg); color: var(--warn-text); }
+    .tag-err { background: var(--err-bg); color: var(--err-text); }
+    .tag-muted { background: var(--btn); color: var(--muted); }
+
+    .log-msg {
+      color: var(--text-soft);
+      flex: 1;
+      min-width: 0;
+    }
+
+    .log-msg a {
+      color: var(--accent-light);
+      text-decoration: none;
+    }
+
+    .log-msg a:hover { text-decoration: underline; }
+
+    .muted {
+      color: var(--muted-dim);
+      font-size: 0.84rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header-row">
+      <h1 data-i18n="monitorHeaderTitle">Live Search Monitor</h1>
+      <div class="toolbar">
+        <button id="jumpBtn" class="primary" type="button" data-i18n="monitorBtnJump">Jump (new tab)</button>
+        <button id="stopBtn" class="danger" type="button" data-i18n="monitorBtnStop" disabled>Stop search</button>
+        <button id="preloadBtn" type="button" data-i18n="monitorBtnPreload">Preload next</button>
+        <button id="clearBtn" type="button" data-i18n="monitorBtnClear">Clear log</button>
+        <button id="settingsBtn" type="button" data-i18n="monitorBtnSettings">Settings</button>
+      </div>
+    </div>
+
+    <div class="summary-grid">
+      <div class="stat-box">
+        <div class="stat-label stat-label-only" data-i18n="monitorStatState">State</div>
+        <div class="stat-val">
+          <span class="state-pill" id="statePill">
+            <span class="dot"></span>
+            <span id="stateText">Idle</span>
+          </span>
+        </div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label stat-label-only" data-i18n="monitorStatMode">Mode & Region</div>
+        <div class="stat-val" id="modeVal">—</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label stat-label-only" data-i18n="monitorStatProgress">Checked / Misses</div>
+        <div class="stat-val" id="progressVal">0 / 0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label-row">
+          <span class="stat-label" data-i18n="monitorStatPreload">Preload cache</span>
+          <button id="clearPreloadBtn" class="danger mini" type="button" data-i18n="monitorBtnClearPreload" disabled>Delete</button>
+        </div>
+        <div class="stat-val" id="preloadVal">Empty</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2 data-i18n="monitorActiveTitle">Probing right now</h2>
+        <span class="muted" id="activeCount">0</span>
+      </div>
+      <div class="active-list" id="activeList"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2 data-i18n="monitorLogTitle">Real-time event stream</h2>
+        <div class="controls-inline">
+          <label>
+            <input id="autoScroll" type="checkbox" checked>
+            <span data-i18n="monitorAutoScroll">Auto-scroll</span>
+          </label>
+          <label>
+            <input id="showAborted" type="checkbox">
+            <span data-i18n="monitorShowAborted">Show cancelled</span>
+          </label>
+        </div>
+      </div>
+      <div class="log-box hide-aborted" id="logBox"></div>
+    </div>
+  </div>
+
+  <script src="monitor.js"></script>
+</body>
+</html>

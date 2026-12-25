@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Random Web Jumper",
-  "version": "3.3",
+  "version": "3.4",
   "description": "Explore random websites: domain generator, live SSL stream, IP scanner, Wayback Machine, and Deep Jump",
   "icons": {
     "48": "icon.svg",
@@ -14,6 +14,9 @@
       "data_collection_permissions": {
         "required": ["none"]
       }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
     }
   },
   "permissions": [
