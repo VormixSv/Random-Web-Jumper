@@ -33,6 +33,16 @@ Instead of opening broken or empty links, the extension checks each address firs
 - **Search Monitor:** A separate page where you can watch the search in real time and stop it anytime.
 - **Desktop & Android:** Works on Firefox for PC and Android, with support for custom translation files.
 
+## 💬 Links & Support
+
+If you like the theme or need help, feel free to check out my links:
+
+- **Discord Server:** [Join here](https://discord.gg/6dMCvAKhnp)
+- **Support / Donate:** [Boosty](https://boosty.to/vormix_sv/donate)
+- **Crypto:**
+  - `USDT (TRC-20 / Tron)`: `TEVVkJYcrHBBycABMbg3Qsi9pLQZpyDAK3`
+  - `TON / USDT (TON)`: `UQBh_osEVrrRg03orAx8-BVgHSypYkxkVf3NYT1tqOh13ZtK`
+
 ---
 
 > **Privacy:** This extension does not collect, store, or share any personal data or browsing history.
