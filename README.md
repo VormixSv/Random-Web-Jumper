@@ -1,17 +1,38 @@
 # 🎲 Random Web Jumper
 
-One-click extension that throws you onto random corners of the internet.
-
 [![Install for Firefox](https://img.shields.io/badge/Firefox-Install_Extension-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://addons.mozilla.org/firefox/addon/random-web-jumper/)
 
-## Features
+**Random Web Jumper** lets you explore the internet by jumping to random working websites in one click.
 
-- **Domain Generator:** 1–100% chaos slider (from dictionary words and syllables to raw random strings across 80+ TLDs).
-- **Live SSL Stream:** pulls fresh domains directly from official Certificate Transparency logs (Google, Let's Encrypt, etc.).
-- **Random IP Scanner:** scans random public IPv4 addresses over HTTP/HTTPS.
-- **Instant Jump:** preloads the next live site in the background.
-- **Deep Jump (optional):** opens a random inner page instead of the home page.
-- **Time Machine (optional):** queries Wayback Machine (`web.archive.org`, 1998–2015).
-- **Google Translate (optional):** auto-opens sites via Google Translate, plus a right-click option to translate the current page.
-- **No Repeats, Ban List & Stats:** all stored locally on your device.
-- **Custom Languages:** English and Russian built in, plus custom `.json` language import/export.
+Instead of opening broken or empty links, the extension checks each address first and only opens real working pages.
+
+---
+
+## 🔍 3 Ways to Find Websites
+
+- **SSL Stream:** Finds real active websites from public SSL lists, picking randomly from both new and older records.
+- **Domain Generator:** Creates random domain names from words, syllables, or letters using a "Chaos" slider.
+- **Random IP Scanner:** Checks random public IP addresses to find working websites.
+
+## 🌍 Regions & Countries
+
+- Search the whole world or choose a region (*Classic, Europe, CIS, Asia, Americas, Exotic*).
+- Pick specific countries and domain zones inside any region.
+
+## ⚡ Core Features
+
+- **Instant Jump:** Prepares the next website in the background so your next click opens right away.
+- **Keep Searching:** Continues trying automatically until a working website is found (click the icon again to stop).
+- **No Repeats:** Remembers visited pages so you do not land on the same link twice.
+- **Clean Filtering:** Skips empty pages, "domain for sale" pages, and 18+ or gambling sites (the 18+ filter can be turned off in settings).
+- And other extra features available in settings.
+
+## 🛠️ Controls & Support
+
+- **Right-Click Menu (Desktop):** Go back to the previous website or ban a site and jump to the next one.
+- **Search Monitor:** A separate page where you can watch the search in real time and stop it anytime.
+- **Desktop & Android:** Works on Firefox for PC and Android, with support for custom translation files.
+
+---
+
+> **Privacy:** This extension does not collect, store, or share any personal data or browsing history.
