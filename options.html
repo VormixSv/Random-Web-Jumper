@@ -322,6 +322,21 @@
       font-size: 0.86rem;
     }
 
+    .keyword-sub {
+      margin-left: 24px;
+      display: grid;
+      gap: 6px;
+    }
+
+    .keyword-sub input {
+      width: 100%;
+    }
+
+    .keyword-warn {
+      color: var(--danger-text);
+      font-size: 0.8rem;
+    }
+
     .dev-note {
       margin: 0 0 14px;
       padding: 9px 12px;
@@ -536,7 +551,7 @@
       <h1 data-i18n="headerTitle">Random Web Jumper — Settings</h1>
       <div class="header-actions">
         <button id="openMonitorBtn" class="primary" type="button" data-i18n="btnOpenMonitor">Live monitor</button>
-        <span class="version-badge" id="versionBadge">v3.4</span>
+        <span class="version-badge" id="versionBadge">v3.6</span>
       </div>
     </div>
 
@@ -712,6 +727,19 @@
             <small data-i18n="optRetryUntilFoundDesc">Automatically retries on empty searches without extra clicks. Click the extension icon again (or Stop in Monitor) to cancel.</small>
           </div>
         </label>
+
+        <label class="check-row">
+          <input id="domainKeywordEnabled" type="checkbox">
+          <div>
+            <strong data-i18n="optDomainKeyword">Require word in domain name</strong>
+            <small data-i18n="optDomainKeywordDesc">Searches only for websites whose domain contains your text (for Generator and SSL stream)</small>
+          </div>
+        </label>
+        <div class="keyword-sub hidden" id="domainKeywordBox">
+          <input id="domainKeyword" type="text" data-i18n-placeholder="domainKeywordPlaceholder" placeholder="Example: blog, radio, game">
+          <small class="keyword-warn hidden" id="domainKeywordAsciiWarn" data-i18n="domainKeywordAsciiWarn">Use Latin letters, digits, or hyphens (a–z, 0–9, -).</small>
+          <small class="keyword-warn hidden" id="domainKeywordNsfwWarn" data-i18n="domainKeywordNsfwWarn">Enable "Uncensored" above so 18+ or gambling words are not blocked.</small>
+        </div>
 
         <label class="check-row">
           <input id="devMode" type="checkbox">

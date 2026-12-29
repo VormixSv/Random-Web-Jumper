@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Random Web Jumper",
-  "version": "3.5",
-  "description": "Explore random websites: domain generator, live SSL stream, IP scanner, Wayback Machine, and Deep Jump",
+  "version": "3.6",
+  "description": "Jump to a random website in one click.",
   "icons": {
     "48": "icon.svg",
     "96": "icon.svg"

@@ -58,6 +58,8 @@ const DEFAULTS = {
   allowCloudflare: true,
   filterRedirects: true,
   retryUntilFound: false,
+  domainKeywordEnabled: false,
+  domainKeyword: "",
   devMode: false,
   devOptions: { ...DEV_DEFAULTS },
   visitedDomains: [],
@@ -206,7 +208,8 @@ const MENU_ITEMS = [
 const PRELOAD_RESET_KEYS = new Set([
   "sourceMode", "randomness", "region", "regionZones", "preloadEnabled",
   "noRepeats", "deepJump", "timeMachine", "uncensored", "allowCloudflare",
-  "filterRedirects", "bannedDomains", "devMode", "devOptions"
+  "filterRedirects", "domainKeywordEnabled", "domainKeyword",
+  "bannedDomains", "devMode", "devOptions"
 ]);
 
 const SAN_OID = [0x06, 0x03, 0x55, 0x1d, 0x11];
@@ -231,6 +234,7 @@ const monitorState = {
   kind: "jump",
   mode: null,
   region: null,
+  keyword: "",
   randomness: 50,
   batch: 0,
   checked: 0,
@@ -258,6 +262,32 @@ function parseCustomTlds(raw) {
       .map((s) => s.trim().replace(/^\.+/, ""))
       .filter((s) => /^[a-z0-9-]{2,24}$/.test(s))
   )];
+}
+
+function normalizeDomainKeyword(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .split("/")[0]
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9.-]/g, "")
+    .replace(/^[.-]+|[.-]+$/g, "");
+}
+
+function getActiveDomainKeyword(settings) {
+  if (!settings?.domainKeywordEnabled) return "";
+  return normalizeDomainKeyword(settings.domainKeyword);
+}
+
+function matchesDomainKeyword(host, kw) {
+  if (!kw) return true;
+  const clean = normalizeHost(host);
+  if (kw.includes(".")) return clean.includes(kw);
+  const lastDot = clean.lastIndexOf(".");
+  const body = lastDot > 0 ? clean.slice(0, lastDot) : clean;
+  return body.includes(kw);
 }
 
 function getRegionTlds(settings) {
@@ -634,8 +664,11 @@ function isUrlUnseen(url, settings, visited) {
   return !settings.noRepeats || !visited.has(normalizeUrl(url));
 }
 
-function canTryHost(host, settings, banned, visited) {
+function canTryHost(host, settings, banned, visited, activeKw = "") {
   if (!isHostAllowed(host, settings, banned)) return false;
+  if (activeKw && settings.sourceMode !== "ip" && !matchesDomainKeyword(host, activeKw)) {
+    return false;
+  }
   if (settings.noRepeats && !settings.deepJump && !settings.timeMachine) {
     return !visited.has(`https://${host}/`);
   }
@@ -850,15 +883,55 @@ function pickNameByChaos(rnd) {
   return r < 15 ? makeSyllableWord() : makeChaosName(true);
 }
 
-function generateDomain(settings, cfg) {
+function makeNameWithKeyword(kw, rnd) {
+  const labelKw = kw.replace(/\./g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  if (!labelKw) return pickNameByChaos(rnd);
+
+  const pickPart = () => {
+    const r = Math.random() * 100;
+    if (rnd <= 25) return r < 82 ? pick(WORDS) : makeSyllableWord();
+    if (rnd <= 60) return r < 40 ? pick(WORDS) : r < 82 ? makeSyllableWord() : makeChaosName(false);
+    if (rnd <= 85) return r < 15 ? pick(WORDS) : r < 55 ? makeSyllableWord() : makeChaosName(true);
+    return r < 20 ? makeSyllableWord() : makeChaosName(true);
+  };
+
+  const roll = Math.random();
+  let out;
+  if (roll < 0.06) {
+    out = labelKw;
+  } else if (roll < 0.38) {
+    const sep = Math.random() < 0.25 ? "-" : "";
+    out = `${labelKw}${sep}${pickPart()}`;
+  } else if (roll < 0.70) {
+    const sep = Math.random() < 0.25 ? "-" : "";
+    out = `${pickPart()}${sep}${labelKw}`;
+  } else if (roll < 0.86) {
+    const num = Math.floor(Math.random() * (rnd > 60 ? 9999 : 999));
+    out = Math.random() < 0.7 ? `${labelKw}${num}` : `${num}${labelKw}`;
+  } else {
+    const sep1 = Math.random() < 0.2 ? "-" : "";
+    const sep2 = Math.random() < 0.2 ? "-" : "";
+    out = `${pickPart()}${sep1}${labelKw}${sep2}${pickPart()}`;
+  }
+
+  out = out.replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+  if (out.length > 63) out = labelKw;
+  return out || labelKw;
+}
+
+function generateDomain(settings, cfg, activeKw = "") {
+  const name = activeKw
+    ? makeNameWithKeyword(activeKw, settings.randomness)
+    : pickNameByChaos(settings.randomness);
+
   if (cfg.customTlds.length > 0) {
-    return `${pickNameByChaos(settings.randomness)}.${pick(cfg.customTlds)}`;
+    return `${name}.${pick(cfg.customTlds)}`;
   }
   const pool = getRegionTlds(settings);
   const tld = settings.region === "all" && settings.randomness < 30 && Math.random() < 0.55
     ? pick(CLASSIC_MIX_TLDS)
     : pick(pool);
-  return `${pickNameByChaos(settings.randomness)}.${tld}`;
+  return `${name}.${tld}`;
 }
 
 function isReservedIPv4(a, b, c, d) {
@@ -1352,7 +1425,7 @@ async function getCtLogs(signal) {
   return fallback;
 }
 
-async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg) {
+async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg, activeKw = "") {
   emitMonitor("ssl-logs-start", { searchId, region: settings.region });
   const logs = shuffle(await getCtLogs(signal));
   const allowedTlds = cfg.customTlds.length > 0
@@ -1361,21 +1434,22 @@ async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg) 
       ? null
       : new Set(getRegionTlds(settings));
   const found = new Set();
-  const maxLogs = cfg.sslMaxLogs;
+  const maxLogs = activeKw && !cfg.devActive ? Math.max(cfg.sslMaxLogs, 16) : cfg.sslMaxLogs;
+  const entriesPerLog = activeKw && !cfg.devActive ? Math.max(cfg.sslEntriesPerLog, 64) : cfg.sslEntriesPerLog;
   const targetCount = cfg.sslTargetCount;
 
   const tryAddDomain = (raw) => {
     const clean = raw.toLowerCase().replace(/^\*\./, "").trim();
     if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(clean)) return false;
     if (allowedTlds && !allowedTlds.has(clean.split(".").pop())) return false;
-    if (!canTryHost(normalizeHost(clean), settings, banned, visited)) return false;
+    if (!canTryHost(normalizeHost(clean), settings, banned, visited, activeKw)) return false;
     if (found.has(clean)) return false;
     found.add(clean);
     return true;
   };
 
-  for (let i = 0; i < logs.length && i < maxLogs && !signal.aborted; i++) {
-    const log = logs[i];
+  const queryOneLog = async (log) => {
+    if (signal.aborted || found.size >= targetCount) return;
     try {
       emitMonitor("ssl-log-query", { searchId, logUrl: log.url, logType: log.type });
 
@@ -1383,7 +1457,7 @@ async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg) 
         const cpText = await getText(`${log.url}/checkpoint`, signal, cfg.ctSthTimeoutMs);
         const lines = cpText.split(/\r?\n/);
         const size = Number(lines[1]?.trim() || 0);
-        if (!Number.isFinite(size) || size < 1) continue;
+        if (!Number.isFinite(size) || size < 1) return;
 
         const fullTiles = Math.floor(size / 256);
         let tilePath;
@@ -1407,7 +1481,7 @@ async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg) 
 
         const tileBytes = await fetchTileBytes(`${log.url}/${tilePath}`, signal, cfg.ctEntriesTimeoutMs);
         const tileDomains = shuffle(parseTileSanDomains(tileBytes));
-        const perTileCap = allowedTlds ? Infinity : Math.max(5, Math.ceil(targetCount / 3));
+        const perTileCap = (allowedTlds || activeKw) ? Infinity : Math.max(5, Math.ceil(targetCount / 3));
         let added = 0;
 
         for (const raw of tileDomains) {
@@ -1429,13 +1503,13 @@ async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg) 
       } else {
         const sth = await getJson(`${log.url}/ct/v1/get-sth`, signal, cfg.ctSthTimeoutMs);
         const size = Number(sth?.tree_size || 0);
-        if (size < cfg.sslEntriesPerLog + 10) continue;
+        if (size < entriesPerLog + 10) return;
 
-        const maxRange = Math.max(1, size - cfg.sslEntriesPerLog - 5);
+        const maxRange = Math.max(1, size - entriesPerLog - 5);
         const offsetRange = cfg.sslMaxOffset > 0 ? Math.min(cfg.sslMaxOffset, maxRange) : maxRange;
         const offset = Math.floor(Math.random() * offsetRange);
         const end = size - 1 - offset;
-        const start = Math.max(0, end - (cfg.sslEntriesPerLog - 1));
+        const start = Math.max(0, end - (entriesPerLog - 1));
         const entries = await getJson(
           `${log.url}/ct/v1/get-entries?start=${start}&end=${end}`,
           signal,
@@ -1459,10 +1533,20 @@ async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg) 
           poolSize: found.size
         });
       }
-
-      if (found.size >= targetCount) break;
     } catch {
       emitMonitor("ssl-log-error", { searchId, logUrl: log.url, logType: log.type });
+    }
+  };
+
+  const limit = Math.min(logs.length, maxLogs);
+  if (activeKw) {
+    for (let i = 0; i < limit && !signal.aborted && found.size < targetCount; i += 4) {
+      const batchLogs = logs.slice(i, Math.min(limit, i + 4));
+      await Promise.all(batchLogs.map(queryOneLog));
+    }
+  } else {
+    for (let i = 0; i < limit && !signal.aborted && found.size < targetCount; i++) {
+      await queryOneLog(logs[i]);
     }
   }
 
@@ -1487,6 +1571,7 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
   maxMonitorHistory = cfg.monitorMaxHistory;
   const banned = new Set(settings.bannedDomains.map(normalizeHost));
   const visited = new Set(settings.visitedDomains.map((v) => (v.includes("://") ? normalizeUrl(v) : v)));
+  const activeKw = getActiveDomainKeyword(settings);
 
   const sid = ++searchSeq;
   let checked = 0;
@@ -1508,6 +1593,7 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
   monitorState.kind = kind;
   monitorState.mode = settings.sourceMode;
   monitorState.region = regionLabel;
+  monitorState.keyword = settings.sourceMode === "ip" ? "" : activeKw;
   monitorState.randomness = settings.randomness;
   monitorState.batch = 0;
   monitorState.checked = 0;
@@ -1518,6 +1604,7 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
     kind,
     mode: settings.sourceMode,
     region: regionLabel,
+    keyword: monitorState.keyword,
     randomness: settings.randomness,
     deepJump: settings.deepJump,
     timeMachine: settings.timeMachine,
@@ -1672,8 +1759,9 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
 
   try {
     if (settings.sourceMode === "ssl") {
-      for (let round = 0; round < cfg.sslRounds && !outerSignal.aborted; round++) {
-        const pool = await fetchCtDomains(settings, banned, visited, outerSignal, sid, cfg);
+      const sslRounds = activeKw && !cfg.devActive ? Math.max(cfg.sslRounds, 4) : cfg.sslRounds;
+      for (let round = 0; round < sslRounds && !outerSignal.aborted; round++) {
+        const pool = await fetchCtDomains(settings, banned, visited, outerSignal, sid, cfg, activeKw);
         if (!pool.length) {
           emitMonitor("ssl-pool-empty", { searchId: sid, round: round + 1 });
         }
@@ -1734,8 +1822,8 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
     for (let i = 0; i < cfg.genMaxBatches && !outerSignal.aborted; i++) {
       const candidates = [];
       for (let guard = 0; candidates.length < cfg.genBatchSize && guard < cfg.genBatchSize * 12; guard++) {
-        const dom = generateDomain(settings, cfg);
-        if (canTryHost(normalizeHost(dom), settings, banned, visited)) {
+        const dom = generateDomain(settings, cfg, activeKw);
+        if (canTryHost(normalizeHost(dom), settings, banned, visited, activeKw)) {
           candidates.push(dom);
         }
       }

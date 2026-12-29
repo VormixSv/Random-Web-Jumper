@@ -7,6 +7,8 @@ const REGION_TLDS = {
   exotic: "tv gg ai fm am to ly ws cc xyz club art me top site online pro live".split(" ")
 };
 
+const NSFW_HOST_RE = /(porn|xxx|sex|hentai|xnxx|xvideos|xhamster|redtube|youporn|onlyfans|chaturbate|stripchat|camsoda|erotic|escort|casino|betting|gambling|sportsbook|bet365|betway|pokerstars|bovada|1xbet|vulkan|javhd|putaria|ficken)/i;
+
 const DEV_DEFAULTS = {
   probeTimeoutMs: 3000,
   ipHttpsTimeoutMs: 1800,
@@ -67,6 +69,8 @@ const SETTING_DEFAULTS = {
   allowCloudflare: true,
   filterRedirects: true,
   retryUntilFound: false,
+  domainKeywordEnabled: false,
+  domainKeyword: "",
   devMode: false,
   devOptions: { ...DEV_DEFAULTS }
 };
@@ -97,6 +101,7 @@ const CHECKBOX_KEYS = [
   "allowCloudflare",
   "filterRedirects",
   "retryUntilFound",
+  "domainKeywordEnabled",
   "devMode"
 ];
 
@@ -152,6 +157,7 @@ let strings = {};
 let languages = { en: "English" };
 let baseEnLocale = null;
 let toastTimer = null;
+let keywordSaveTimer = null;
 let regionZonesState = {};
 
 function showToast(text, isError = false) {
@@ -227,6 +233,30 @@ function renderLangControls(uiLang, hasCustom) {
     : languages[uiLang] ? uiLang : "en";
 
   $("removeCustomLangBtn").classList.toggle("hidden", !hasCustom);
+}
+
+function normalizeKeywordInput(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .split("/")[0]
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9.-]/g, "")
+    .replace(/^[.-]+|[.-]+$/g, "");
+}
+
+function updateKeywordUI() {
+  const enabled = $("domainKeywordEnabled").checked;
+  $("domainKeywordBox").classList.toggle("hidden", !enabled);
+
+  const raw = $("domainKeyword").value.trim();
+  const clean = normalizeKeywordInput(raw);
+  const badAscii = enabled && raw.length > 0 && !clean;
+  const blockedNsfw = enabled && Boolean(clean) && !$("uncensored").checked && NSFW_HOST_RE.test(clean);
+
+  $("domainKeywordAsciiWarn").classList.toggle("hidden", !badAscii);
+  $("domainKeywordNsfwWarn").classList.toggle("hidden", !blockedNsfw);
 }
 
 function renderSubregions(region) {
@@ -381,6 +411,7 @@ async function init() {
   $("slider").value = data.randomness;
   $("regionSelect").value = data.region;
   $("translateLang").value = data.translateLang;
+  $("domainKeyword").value = data.domainKeyword || "";
   regionZonesState = data.regionZones && typeof data.regionZones === "object"
     ? { ...data.regionZones }
     : {};
@@ -392,6 +423,7 @@ async function init() {
   $("devCard").classList.toggle("hidden", !data.devMode);
   renderDevOptions(data.devOptions);
   renderSubregions(data.region);
+  updateKeywordUI();
 
   renderLangControls(data.uiLang, Boolean(data.customLocale));
   applyTranslations();
@@ -410,6 +442,7 @@ async function saveSettings() {
     region: $("regionSelect").value,
     regionZones: { ...regionZonesState },
     translateLang: $("translateLang").value,
+    domainKeyword: $("domainKeyword").value.trim(),
     devOptions: collectDevOptions()
   };
 
@@ -418,6 +451,7 @@ async function saveSettings() {
   }
 
   $("devCard").classList.toggle("hidden", !payload.devMode);
+  updateKeywordUI();
 
   await browser.storage.local.set(payload);
   showToast(strings.msgSaved || "Saved");
@@ -522,6 +556,17 @@ $("subregionNoneBtn").addEventListener("click", () => {
   regionZonesState[region] = [];
   for (const cb of $("subregionGrid").querySelectorAll("input")) cb.checked = false;
   $("subregionWarn").classList.remove("hidden");
+  saveSettings();
+});
+
+$("domainKeyword").addEventListener("input", () => {
+  updateKeywordUI();
+  clearTimeout(keywordSaveTimer);
+  keywordSaveTimer = setTimeout(saveSettings, 220);
+});
+
+$("domainKeyword").addEventListener("change", () => {
+  clearTimeout(keywordSaveTimer);
   saveSettings();
 });
 

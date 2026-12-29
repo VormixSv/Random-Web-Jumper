@@ -164,7 +164,8 @@ function renderState(state) {
 
   if (currentState.mode) {
     const extra = currentState.mode === "generator" ? ` (${currentState.randomness}%)` : "";
-    $("modeVal").textContent = `${currentState.mode.toUpperCase()} / ${currentState.region || "all"}${extra}`;
+    const kw = currentState.keyword ? ` · "${currentState.keyword}"` : "";
+    $("modeVal").textContent = `${currentState.mode.toUpperCase()} / ${currentState.region || "all"}${extra}${kw}`;
   } else {
     $("modeVal").textContent = "—";
   }
@@ -273,6 +274,7 @@ function buildLogEntry(ev) {
     case "search-start": {
       tag = ev.kind === "preload" ? "PRELOAD" : "SEARCH";
       const flags = [
+        ev.keyword ? `"${ev.keyword}"` : "",
         ev.deepJump ? "Deep" : "",
         ev.timeMachine ? "Wayback" : "",
         ev.uncensored ? "Uncensored" : "",
