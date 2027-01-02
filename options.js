@@ -15,6 +15,7 @@ const DEV_DEFAULTS = {
   ipHttpTimeoutMs: 2000,
   deepTimeoutMs: 2200,
   cdxTimeoutMs: 4500,
+  ctListTimeoutMs: 3500,
   ctSthTimeoutMs: 2500,
   ctEntriesTimeoutMs: 3500,
   jumpGraceMinMs: 400,
@@ -22,9 +23,17 @@ const DEV_DEFAULTS = {
   jumpMaxCandidates: 5,
   preloadTimeoutMinMs: 2500,
   preloadTimeoutMaxMs: 5500,
+  retryDelayMs: 400,
+  retryMaxAttempts: 0,
   genBatchSize: 10,
   genMaxBatches: 14,
+  genMinLength: 2,
+  genMaxLength: 10,
+  genAllowDigits: true,
+  genAllowHyphens: true,
   genHttpFallback: false,
+  customWords: "",
+  customWordsReplace: false,
   ipBatchSize: 16,
   ipMaxBatches: 16,
   ipTryHttpFirst: false,
@@ -32,22 +41,38 @@ const DEV_DEFAULTS = {
   sslChunkSize: 10,
   sslRounds: 2,
   sslMaxLogs: 6,
+  sslLogConcurrency: 0,
+  sslLogType: "all",
   sslTargetCount: 15,
   sslEntriesPerLog: 30,
   sslMaxOffset: 0,
+  sslMaxSubdomainDots: 0,
+  sslFilterInfraSubdomains: false,
+  sslUseApexDomain: false,
+  ctLogCacheMinutes: 60,
   minHtmlLength: 400,
+  minVisibleTextLength: 0,
   htmlReadLimit: 16384,
+  maxClientRedirects: 2,
   deepReadLimit: 49152,
   deepMaxCandidates: 60,
+  deepMaxTries: 1,
+  deepSkipRootFallback: false,
   requireHtmlTag: true,
   skipParkedFilter: false,
+  skipEmptyPageFilter: false,
   skipBlockedRedirects: false,
+  customStopWords: "",
+  customParkedPhrases: "",
   archiveYearFrom: 1998,
   archiveYearTo: 2015,
   archivePerBatch: 2,
+  archiveForSsl: false,
   customTlds: "",
   visitedHistoryLimit: 5000,
+  jumpHistoryLimit: 100,
   preloadDelayMs: 300,
+  preloadOnSettingsChange: false,
   monitorMaxHistory: 250
 };
 
@@ -111,6 +136,7 @@ const DEV_NUMBER_KEYS = [
   "ipHttpTimeoutMs",
   "deepTimeoutMs",
   "cdxTimeoutMs",
+  "ctListTimeoutMs",
   "ctSthTimeoutMs",
   "ctEntriesTimeoutMs",
   "jumpGraceMinMs",
@@ -118,38 +144,74 @@ const DEV_NUMBER_KEYS = [
   "jumpMaxCandidates",
   "preloadTimeoutMinMs",
   "preloadTimeoutMaxMs",
+  "retryDelayMs",
+  "retryMaxAttempts",
   "genBatchSize",
   "genMaxBatches",
+  "genMinLength",
+  "genMaxLength",
   "ipBatchSize",
   "ipMaxBatches",
   "sslChunkSize",
   "sslRounds",
   "sslMaxLogs",
+  "sslLogConcurrency",
   "sslTargetCount",
   "sslEntriesPerLog",
   "sslMaxOffset",
+  "sslMaxSubdomainDots",
+  "ctLogCacheMinutes",
   "minHtmlLength",
+  "minVisibleTextLength",
   "htmlReadLimit",
+  "maxClientRedirects",
   "deepReadLimit",
   "deepMaxCandidates",
+  "deepMaxTries",
   "archiveYearFrom",
   "archiveYearTo",
   "archivePerBatch",
   "visitedHistoryLimit",
+  "jumpHistoryLimit",
   "preloadDelayMs",
   "monitorMaxHistory"
 ];
 
 const DEV_CHECKBOX_KEYS = [
+  "genAllowDigits",
+  "genAllowHyphens",
+  "customWordsReplace",
+  "sslFilterInfraSubdomains",
+  "sslUseApexDomain",
   "requireHtmlTag",
   "skipParkedFilter",
+  "skipEmptyPageFilter",
   "skipBlockedRedirects",
+  "deepSkipRootFallback",
   "genHttpFallback",
   "ipTryHttpFirst",
-  "ipHttpFallback"
+  "ipHttpFallback",
+  "archiveForSsl",
+  "preloadOnSettingsChange"
 ];
 
-const DEV_TEXT_KEYS = ["customTlds"];
+const DEV_TEXT_KEYS = [
+  "customTlds",
+  "customWords",
+  "customStopWords",
+  "customParkedPhrases"
+];
+
+const DEV_SELECT_KEYS = ["sslLogType"];
+
+const ALL_DEV_KEYS = [
+  ...DEV_NUMBER_KEYS,
+  ...DEV_CHECKBOX_KEYS,
+  ...DEV_TEXT_KEYS,
+  ...DEV_SELECT_KEYS
+];
+
+const VISITED_PAGE_SIZE = 200;
 
 const NEKO_STORAGE_KEY = "rwj_neko_easter_egg";
 const NEKO_STAT_IDS = ["statChecked", "statFound", "statJumps", "statStreak"];
@@ -166,6 +228,10 @@ let baseEnLocale = null;
 let toastTimer = null;
 let keywordSaveTimer = null;
 let regionZonesState = {};
+let devUiBuilt = false;
+let visitedListOpen = false;
+let visitedRenderLimit = VISITED_PAGE_SIZE;
+let cachedVisitedDomains = [];
 
 const nekoState = {
   unlocked: false,
@@ -197,6 +263,14 @@ function showToast(text, isError = false) {
   bar.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => bar.classList.remove("show"), 1600);
+}
+
+function fmt(key, fallback, vars = {}) {
+  let text = strings[key] || fallback;
+  for (const [k, v] of Object.entries(vars)) {
+    text = text.replace(`{${k}}`, String(v ?? ""));
+  }
+  return text;
 }
 
 async function fetchJson(path) {
@@ -231,6 +305,13 @@ function updateSliderDesc(val) {
   $("descText").textContent = strings[key] || "";
 }
 
+function updateVisitedToggleBtn() {
+  const btn = $("toggleVisitedBtn");
+  const key = visitedListOpen ? "btnHideVisited" : "btnShowVisited";
+  btn.textContent = strings[key] || (visitedListOpen ? "Hide saved URLs" : "View saved URLs");
+  btn.classList.toggle("is-on", visitedListOpen);
+}
+
 function applyTranslations() {
   document.title = strings.pageTitle || "Random Web Jumper — Settings";
 
@@ -244,6 +325,13 @@ function applyTranslations() {
     if (val !== undefined) node.placeholder = val;
   }
 
+  const resetTitle = strings.devResetOneTitle || "Reset to default";
+  for (const btn of document.querySelectorAll("[data-dev-reset]")) {
+    btn.title = resetTitle;
+  }
+
+  updateVisitedToggleBtn();
+  if (visitedListOpen) renderVisitedList();
   updateSliderDesc(Number($("slider").value));
 }
 
@@ -265,7 +353,7 @@ function renderLangControls(uiLang, hasCustom) {
   $("removeCustomLangBtn").classList.toggle("hidden", !hasCustom);
 }
 
-function normalizeKeywordInput(raw) {
+function normalizeSingleKeyword(raw) {
   return String(raw || "")
     .trim()
     .toLowerCase()
@@ -276,14 +364,49 @@ function normalizeKeywordInput(raw) {
     .replace(/^[.-]+|[.-]+$/g, "");
 }
 
+function parseKeywordInput(raw) {
+  const orParts = String(raw || "").split(/(?:,|(?<=^|\s)OR(?=$|\s))/);
+  const list = [];
+  const seen = new Set();
+  let hasInvalidPart = false;
+
+  for (const orPart of orParts) {
+    const orTrimmed = orPart.trim();
+    if (!orTrimmed || orTrimmed === "OR") continue;
+
+    const andParts = orTrimmed.split(/(?<=^|\s)AND(?=$|\s)/);
+    for (const andPart of andParts) {
+      const trimmed = andPart.trim();
+      if (!trimmed || trimmed === "AND") continue;
+      const clean = normalizeSingleKeyword(trimmed);
+      if (!clean) {
+        hasInvalidPart = true;
+        continue;
+      }
+      if (!seen.has(clean)) {
+        seen.add(clean);
+        list.push(clean);
+      }
+    }
+  }
+
+  return { list, hasInvalidPart };
+}
+
+function updateSourceUI() {
+  const mode = document.querySelector('input[name="sourceMode"]:checked')?.value || "ssl";
+  $("chaosBox").classList.toggle("hidden", mode !== "generator");
+  $("domainFiltersBox").classList.toggle("hidden", mode === "ip");
+}
+
 function updateKeywordUI() {
   const enabled = $("domainKeywordEnabled").checked;
   $("domainKeywordBox").classList.toggle("hidden", !enabled);
 
   const raw = $("domainKeyword").value.trim();
-  const clean = normalizeKeywordInput(raw);
-  const badAscii = enabled && raw.length > 0 && !clean;
-  const blockedNsfw = enabled && Boolean(clean) && !$("uncensored").checked && NSFW_HOST_RE.test(clean);
+  const { list, hasInvalidPart } = parseKeywordInput(raw);
+  const badAscii = enabled && raw.length > 0 && (list.length === 0 || hasInvalidPart);
+  const blockedNsfw = enabled && list.length > 0 && !$("uncensored").checked && list.some((kw) => NSFW_HOST_RE.test(kw));
 
   $("domainKeywordAsciiWarn").classList.toggle("hidden", !badAscii);
   $("domainKeywordNsfwWarn").classList.toggle("hidden", !blockedNsfw);
@@ -326,6 +449,148 @@ function renderSubregions(region) {
   warn.classList.toggle("hidden", selected.size > 0);
 }
 
+function renderVisitedList() {
+  if (!visitedListOpen) return;
+  const list = $("visitedList");
+  const query = $("visitedSearchInput").value.trim().toLowerCase();
+  const totalList = cachedVisitedDomains.slice().reverse();
+  const filtered = query
+    ? totalList.filter((u) => u.toLowerCase().includes(query))
+    : totalList;
+
+  const visible = filtered.slice(0, visitedRenderLimit);
+  $("visitedSummary").textContent = fmt("visitedCountShown", "{shown} of {total}", {
+    shown: visible.length,
+    total: filtered.length
+  });
+
+  list.innerHTML = "";
+  if (!filtered.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.textContent = cachedVisitedDomains.length
+      ? (strings.visitedNoMatches || "No URLs match your filter.")
+      : (strings.visitedEmpty || "No saved URLs yet.");
+    list.appendChild(empty);
+    $("visitedMoreBtn").classList.add("hidden");
+    return;
+  }
+
+  const removeTitle = strings.visitedRemoveTitle || "Delete URL";
+  const frag = document.createDocumentFragment();
+
+  for (const entry of visible) {
+    const row = document.createElement("div");
+    row.className = "visited-item";
+
+    const a = document.createElement("a");
+    a.className = "visited-url";
+    a.href = /^https?:\/\//i.test(entry) ? entry : `https://${entry}`;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = entry;
+    a.title = entry;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "visited-del";
+    btn.textContent = "×";
+    btn.title = removeTitle;
+    btn.dataset.removeVisited = entry;
+
+    row.append(a, btn);
+    frag.appendChild(row);
+  }
+
+  list.appendChild(frag);
+
+  const remaining = filtered.length - visible.length;
+  const moreBtn = $("visitedMoreBtn");
+  moreBtn.classList.toggle("hidden", remaining <= 0);
+  if (remaining > 0) {
+    moreBtn.textContent = fmt("btnVisitedMore", "Show more ({count} left)", { count: remaining });
+  }
+}
+
+function setupDevEnhancements() {
+  if (devUiBuilt) return;
+  devUiBuilt = true;
+
+  for (const key of ALL_DEV_KEYS) {
+    const el = $(`dev_${key}`);
+    if (!el) continue;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "dev-reset-one hidden";
+    btn.dataset.devReset = key;
+    btn.textContent = "↺";
+    btn.title = strings.devResetOneTitle || "Reset to default";
+
+    const field = el.closest(".dev-field");
+    if (field) {
+      const label = field.querySelector("label");
+      if (label) {
+        const row = document.createElement("div");
+        row.className = "dev-label-row";
+        label.parentNode.insertBefore(row, label);
+        row.append(label, btn);
+      }
+      continue;
+    }
+
+    const check = el.closest(".dev-check");
+    if (check) {
+      check.appendChild(btn);
+    }
+  }
+}
+
+function updateDevModifiedUI() {
+  const isHeavyCheck = {};
+  for (const key of ALL_DEV_KEYS) {
+    const el = $(`dev_${key}`);
+    if (!el) continue;
+
+    let current;
+    if (DEV_CHECKBOX_KEYS.includes(key)) {
+      current = el.checked;
+    } else if (DEV_NUMBER_KEYS.includes(key)) {
+      current = Number(el.value);
+    } else if (DEV_TEXT_KEYS.includes(key)) {
+      current = el.value.trim();
+    } else {
+      current = el.value;
+    }
+
+    isHeavyCheck[key] = current;
+    const isModified = current !== DEV_DEFAULTS[key];
+    const container = el.closest(".dev-field, .dev-check");
+    if (container) {
+      container.classList.toggle("is-modified", isModified);
+    }
+    const resetBtn = document.querySelector(`[data-dev-reset="${key}"]`);
+    if (resetBtn) {
+      resetBtn.classList.toggle("hidden", !isModified);
+    }
+  }
+
+  const heavy =
+    isHeavyCheck.genBatchSize > 30 ||
+    isHeavyCheck.ipBatchSize > 32 ||
+    isHeavyCheck.sslChunkSize > 25 ||
+    isHeavyCheck.sslLogConcurrency > 8 ||
+    isHeavyCheck.sslMaxLogs > 16 ||
+    isHeavyCheck.sslEntriesPerLog > 128 ||
+    isHeavyCheck.probeTimeoutMs > 15000 ||
+    isHeavyCheck.htmlReadLimit > 131072 ||
+    isHeavyCheck.deepMaxTries > 5 ||
+    isHeavyCheck.visitedHistoryLimit > 20000 ||
+    isHeavyCheck.monitorMaxHistory > 1000;
+
+  $("devHeavyWarn").classList.toggle("hidden", !heavy);
+}
+
 function renderDevOptions(devOptions) {
   const d = { ...DEV_DEFAULTS, ...(devOptions || {}) };
   for (const key of DEV_NUMBER_KEYS) {
@@ -337,6 +602,12 @@ function renderDevOptions(devOptions) {
   for (const key of DEV_TEXT_KEYS) {
     $(`dev_${key}`).value = d[key] || "";
   }
+  for (const key of DEV_SELECT_KEYS) {
+    const el = $(`dev_${key}`);
+    const val = d[key];
+    el.value = [...el.options].some((o) => o.value === val) ? val : DEV_DEFAULTS[key];
+  }
+  updateDevModifiedUI();
 }
 
 function collectDevOptions() {
@@ -364,13 +635,148 @@ function collectDevOptions() {
     out.preloadTimeoutMaxMs = out.preloadTimeoutMinMs;
     $("dev_preloadTimeoutMaxMs").value = out.preloadTimeoutMaxMs;
   }
+  if (out.genMaxLength < out.genMinLength) {
+    out.genMaxLength = out.genMinLength;
+    $("dev_genMaxLength").value = out.genMaxLength;
+  }
   for (const key of DEV_CHECKBOX_KEYS) {
     out[key] = $(`dev_${key}`).checked;
   }
   for (const key of DEV_TEXT_KEYS) {
     out[key] = $(`dev_${key}`).value.trim();
   }
+  for (const key of DEV_SELECT_KEYS) {
+    const el = $(`dev_${key}`);
+    out[key] = [...el.options].some((o) => o.value === el.value) ? el.value : DEV_DEFAULTS[key];
+  }
+  updateDevModifiedUI();
   return out;
+}
+
+function parseImportedDevConfig(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  let source = parsed;
+  if (!ALL_DEV_KEYS.some((k) => k in source) && source.devOptions && typeof source.devOptions === "object" && !Array.isArray(source.devOptions)) {
+    source = source.devOptions;
+  }
+
+  let matched = 0;
+  const next = { ...DEV_DEFAULTS };
+
+  for (const key of DEV_NUMBER_KEYS) {
+    if (key in source) {
+      matched++;
+      const val = source[key];
+      if (val !== "" && val !== null && typeof val !== "boolean" && Number.isFinite(Number(val))) {
+        next[key] = Number(val);
+      }
+    }
+  }
+
+  for (const key of DEV_CHECKBOX_KEYS) {
+    if (key in source) {
+      matched++;
+      const val = source[key];
+      if (typeof val === "boolean") next[key] = val;
+      else if (val === "true") next[key] = true;
+      else if (val === "false") next[key] = false;
+    }
+  }
+
+  for (const key of DEV_TEXT_KEYS) {
+    if (key in source) {
+      matched++;
+      if (typeof source[key] === "string") {
+        next[key] = source[key].trim();
+      }
+    }
+  }
+
+  for (const key of DEV_SELECT_KEYS) {
+    if (key in source) {
+      matched++;
+      const val = source[key];
+      if (typeof val === "string") {
+        next[key] = val;
+      }
+    }
+  }
+
+  return matched > 0 ? next : null;
+}
+
+function describeTestReason(reason, detail) {
+  switch (reason) {
+    case "http": return fmt("monReasonHttp", "HTTP {detail}", { detail });
+    case "blocked-redirect": return strings.monReasonBlockedRedirect || "Blocked redirect";
+    case "host-filtered": return strings.monReasonHostFiltered || "Banned or 18+ domain";
+    case "non-html": return fmt("monReasonNonHtml", "Not HTML ({detail})", { detail });
+    case "too-short": return fmt("monReasonTooShort", "Too short ({detail} chars)", { detail });
+    case "low-text": return fmt("monReasonLowText", "Too little visible text ({detail} chars)", { detail });
+    case "not-html": return strings.monReasonNotHtml || "Missing HTML tags";
+    case "parked": return strings.monReasonParked || "Parked / for-sale page";
+    case "redirect-stub": return strings.monReasonRedirectStub || "Redirect stub page";
+    case "empty-page": return strings.monReasonEmptyPage || "Empty page";
+    case "cloudflare": return strings.monReasonCloudflare || "Cloudflare captcha";
+    case "nsfw": return strings.monReasonNsfw || "Filtered 18+ / casino content";
+    case "stop-word": return fmt("monReasonStopWord", "Matched stop word ({detail})", { detail });
+    case "deep-miss": return strings.monReasonDeepMiss || "No inner page found (Deep Jump)";
+    case "visited": return strings.monReasonVisited || "Already visited";
+    case "aborted": return strings.monEvSearchAborted || "Search cancelled";
+    case "timeout": return strings.monReasonTimeout || "Timeout";
+    default: return strings.monReasonNetwork || "Unreachable / DNS / TLS error";
+  }
+}
+
+async function runDevTestProbe() {
+  const raw = $("devTestUrl").value.trim();
+  const box = $("devTestResult");
+  if (!raw) {
+    box.classList.remove("hidden", "is-pass");
+    box.classList.add("is-fail");
+    box.textContent = strings.devTestInvalidUrl || "Enter a valid http(s) URL or domain";
+    return;
+  }
+
+  const btn = $("devTestBtn");
+  btn.disabled = true;
+  box.classList.remove("hidden", "is-pass", "is-fail");
+  box.textContent = strings.devTestRunning || "Checking...";
+
+  try {
+    const devOptions = collectDevOptions();
+    const res = await browser.runtime.sendMessage({
+      type: "dev-test-probe",
+      url: raw,
+      devOptions
+    });
+    if (!res) throw new Error();
+    const metrics = fmt(
+      "devTestMetrics",
+      "{ms} ms · HTML: {bytes} chars · Visible text: {visibleChars} chars",
+      res
+    );
+    box.textContent = "";
+    const statusSpan = document.createElement("strong");
+    if (res.ok) {
+      box.classList.add("is-pass");
+      const cf = res.cfChallenge ? " [CF]" : "";
+      statusSpan.textContent = `${strings.devTestPass || "PASSED"}${cf}`;
+      box.append(statusSpan, ` — ${metrics} → ${res.finalUrl}`);
+    } else {
+      box.classList.add("is-fail");
+      const reasonText = res.reason === "invalid-url"
+        ? (strings.devTestInvalidUrl || "Enter a valid http(s) URL or domain")
+        : describeTestReason(res.reason, res.detail);
+      statusSpan.textContent = strings.devTestFail || "REJECTED";
+      box.append(statusSpan, ` — ${reasonText} (${metrics})`);
+    }
+  } catch {
+    box.classList.add("is-fail");
+    box.textContent = strings.monReasonNetwork || "Unreachable / DNS / TLS error";
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function renderBanList(domains) {
@@ -689,11 +1095,15 @@ function setupNekoUI() {
 
 function renderStats(stats, visitedDomains) {
   const s = { ...STATS_DEFAULTS, ...stats };
+  const list = Array.isArray(visitedDomains) ? visitedDomains : [];
+  cachedVisitedDomains = list;
   $("statChecked").textContent = s.totalChecked.toLocaleString();
   $("statFound").textContent = s.totalFound.toLocaleString();
   $("statJumps").textContent = s.totalJumps.toLocaleString();
   $("statStreak").textContent = s.maxMissStreak.toLocaleString();
-  $("visitedCount").textContent = (visitedDomains || []).length.toLocaleString();
+  $("visitedCount").textContent = list.length.toLocaleString();
+
+  if (visitedListOpen) renderVisitedList();
 
   nekoRawStats = {
     statChecked: Math.max(0, Math.floor(Number(s.totalChecked) || 0)),
@@ -722,6 +1132,7 @@ async function init() {
   }
 
   setupNekoUI();
+  setupDevEnhancements();
   await loadNekoState();
 
   const data = await browser.storage.local.get(DEFAULTS);
@@ -745,6 +1156,7 @@ async function init() {
   $("devCard").classList.toggle("hidden", !data.devMode);
   renderDevOptions(data.devOptions);
   renderSubregions(data.region);
+  updateSourceUI();
   updateKeywordUI();
 
   renderLangControls(data.uiLang, Boolean(data.customLocale));
@@ -775,6 +1187,7 @@ async function saveSettings() {
   }
 
   $("devCard").classList.toggle("hidden", !payload.devMode);
+  updateSourceUI();
   updateKeywordUI();
   updateNekoTilde();
 
@@ -896,12 +1309,106 @@ $("domainKeyword").addEventListener("change", () => {
   saveSettings();
 });
 
+$("toggleVisitedBtn").addEventListener("click", async () => {
+  visitedListOpen = !visitedListOpen;
+  $("visitedPanel").classList.toggle("hidden", !visitedListOpen);
+  updateVisitedToggleBtn();
+  if (visitedListOpen) {
+    visitedRenderLimit = VISITED_PAGE_SIZE;
+    const { visitedDomains } = await browser.storage.local.get({ visitedDomains: [] });
+    cachedVisitedDomains = Array.isArray(visitedDomains) ? visitedDomains : [];
+    renderVisitedList();
+  }
+});
+
+$("visitedSearchInput").addEventListener("input", () => {
+  visitedRenderLimit = VISITED_PAGE_SIZE;
+  renderVisitedList();
+});
+
+$("visitedMoreBtn").addEventListener("click", () => {
+  visitedRenderLimit += VISITED_PAGE_SIZE;
+  renderVisitedList();
+});
+
+$("visitedList").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-remove-visited]");
+  if (!btn) return;
+  const target = btn.dataset.removeVisited;
+  const { visitedDomains } = await browser.storage.local.get({ visitedDomains: [] });
+  const next = visitedDomains.filter((u) => u !== target);
+  await browser.storage.local.set({ visitedDomains: next });
+  showToast(strings.msgVisitedItemRemoved || "URL removed");
+});
+
 for (const id of ["translateLang", ...CHECKBOX_KEYS]) {
   $(id).addEventListener("change", saveSettings);
 }
-for (const key of [...DEV_NUMBER_KEYS, ...DEV_CHECKBOX_KEYS, ...DEV_TEXT_KEYS]) {
+for (const key of ALL_DEV_KEYS) {
   $(`dev_${key}`).addEventListener("change", saveSettings);
 }
+
+$("devCard").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-dev-reset]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const key = btn.dataset.devReset;
+  const el = $(`dev_${key}`);
+  if (!el) return;
+  if (DEV_CHECKBOX_KEYS.includes(key)) {
+    el.checked = Boolean(DEV_DEFAULTS[key]);
+  } else {
+    el.value = DEV_DEFAULTS[key];
+  }
+  saveSettings();
+});
+
+$("clearCtCacheBtn").addEventListener("click", async () => {
+  try {
+    await browser.runtime.sendMessage({ type: "dev-clear-ct-cache" });
+    showToast(strings.msgCtCacheCleared || "CT logs cache cleared");
+  } catch {}
+});
+
+$("devTestBtn").addEventListener("click", runDevTestProbe);
+$("devTestUrl").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") runDevTestProbe();
+});
+
+$("exportDevBtn").addEventListener("click", () => {
+  const devConfig = collectDevOptions();
+  const blob = new Blob([JSON.stringify(devConfig, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "rwj-dev-config.json";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(strings.msgDevExported || "Developer config exported");
+});
+
+$("importDevBtn").addEventListener("click", () => $("importDevInput").click());
+
+$("importDevInput").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+
+  try {
+    const parsed = JSON.parse(await file.text());
+    const imported = parseImportedDevConfig(parsed);
+    if (!imported) throw new Error();
+    renderDevOptions(imported);
+    const clean = collectDevOptions();
+    await browser.storage.local.set({ devOptions: clean });
+    showToast(strings.msgDevImported || "Developer config imported");
+  } catch {
+    showToast(strings.msgDevImportError || "Invalid developer config JSON file", true);
+  }
+});
 
 $("resetDevBtn").addEventListener("click", async () => {
   renderDevOptions(DEV_DEFAULTS);

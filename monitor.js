@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 
 const MAX_LOG_ROWS = 300;
+const MAX_PAUSED_ROWS = 5000;
 const activeProbes = new Map();
 
 let strings = {};
@@ -10,6 +11,14 @@ let disconnected = false;
 let currentState = { active: false };
 let activeTimer = null;
 let toastTimer = null;
+let userPausedScroll = false;
+let isProgrammaticScroll = false;
+let lastProgrammaticTop = 0;
+let prevScrollTop = 0;
+let pauseLockUntil = 0;
+let smoothAnimId = null;
+let smoothLastTs = 0;
+let smoothPos = 0;
 
 function showToast(text, isError = false) {
   const bar = $("statusBar");
@@ -18,6 +27,139 @@ function showToast(text, isError = false) {
   bar.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => bar.classList.remove("show"), 1800);
+}
+
+function isLogAtBottom(box) {
+  return box.scrollHeight - box.scrollTop - box.clientHeight <= 2;
+}
+
+function stopSmoothScroll() {
+  if (smoothAnimId !== null) {
+    cancelAnimationFrame(smoothAnimId);
+    smoothAnimId = null;
+  }
+  smoothLastTs = 0;
+  isProgrammaticScroll = false;
+}
+
+function updateScrollBottomBtn() {
+  const box = $("logBox");
+  const canScroll = box.scrollHeight > box.clientHeight + 4;
+  const paused = userPausedScroll || !$("autoScroll").checked;
+  const show = canScroll && paused && !isLogAtBottom(box);
+  $("scrollBottomBtn").classList.toggle("hidden", !show);
+}
+
+function trimLogRows(box, limit, keepPosition) {
+  if (box.children.length <= limit) return;
+  if (!keepPosition) {
+    while (box.children.length > limit) {
+      box.firstElementChild.remove();
+    }
+    return;
+  }
+  let anchor = null;
+  const viewTop = box.scrollTop;
+  for (const child of box.children) {
+    if (child.offsetHeight > 0 && child.offsetTop + child.offsetHeight >= viewTop) {
+      anchor = child;
+      break;
+    }
+  }
+  const beforeTop = anchor ? anchor.offsetTop : 0;
+  while (box.children.length > limit) {
+    if (box.firstElementChild === anchor) anchor = null;
+    box.firstElementChild.remove();
+  }
+  if (anchor) {
+    const delta = anchor.offsetTop - beforeTop;
+    if (delta !== 0) {
+      isProgrammaticScroll = true;
+      box.scrollTop = Math.max(0, box.scrollTop + delta);
+      const applied = box.scrollTop;
+      lastProgrammaticTop = applied;
+      prevScrollTop = applied;
+      smoothPos = Math.max(0, smoothPos + delta);
+      if (smoothAnimId === null) {
+        requestAnimationFrame(() => {
+          if (smoothAnimId === null) isProgrammaticScroll = false;
+        });
+      }
+    }
+  }
+}
+
+function stepSmoothScroll(ts) {
+  smoothAnimId = null;
+  const box = $("logBox");
+  if (userPausedScroll) {
+    smoothLastTs = 0;
+    isProgrammaticScroll = false;
+    updateScrollBottomBtn();
+    return;
+  }
+
+  const target = Math.max(0, box.scrollHeight - box.clientHeight);
+  if (!smoothLastTs) smoothLastTs = ts;
+  const dt = Math.min(0.05, Math.max(0.001, (ts - smoothLastTs) / 1000));
+  smoothLastTs = ts;
+
+  const diff = target - smoothPos;
+  if (Math.abs(diff) <= 0.6) {
+    isProgrammaticScroll = true;
+    box.scrollTop = target;
+    const applied = box.scrollTop;
+    lastProgrammaticTop = applied;
+    prevScrollTop = applied;
+    smoothPos = applied;
+    smoothLastTs = 0;
+    requestAnimationFrame(() => {
+      if (smoothAnimId === null) isProgrammaticScroll = false;
+      updateScrollBottomBtn();
+    });
+    return;
+  }
+
+  const alpha = 1 - Math.exp(-dt * 18);
+  smoothPos += diff * alpha;
+  isProgrammaticScroll = true;
+  box.scrollTop = Math.round(smoothPos);
+  const applied = box.scrollTop;
+  lastProgrammaticTop = applied;
+  prevScrollTop = applied;
+  smoothAnimId = requestAnimationFrame(stepSmoothScroll);
+}
+
+function scrollLogToBottom(instant = false) {
+  const box = $("logBox");
+  const useSmooth = !instant && $("smoothScroll").checked;
+
+  if (!useSmooth) {
+    stopSmoothScroll();
+    trimLogRows(box, MAX_LOG_ROWS, false);
+    isProgrammaticScroll = true;
+    box.scrollTop = box.scrollHeight;
+    const applied = box.scrollTop;
+    lastProgrammaticTop = applied;
+    prevScrollTop = applied;
+    smoothPos = applied;
+    updateScrollBottomBtn();
+    requestAnimationFrame(() => {
+      if (smoothAnimId === null) isProgrammaticScroll = false;
+      updateScrollBottomBtn();
+    });
+    return;
+  }
+
+  if (smoothAnimId === null) {
+    smoothPos = box.scrollTop;
+    smoothLastTs = 0;
+  }
+  trimLogRows(box, MAX_LOG_ROWS, true);
+  if (smoothAnimId === null) {
+    smoothAnimId = requestAnimationFrame(stepSmoothScroll);
+  }
+  updateScrollBottomBtn();
 }
 
 async function fetchJson(path) {
@@ -240,12 +382,15 @@ function describeReason(reason, detail) {
     case "host-filtered": return strings.monReasonHostFiltered || "Banned or 18+ domain";
     case "non-html": return fmt("monReasonNonHtml", "Not HTML ({detail})", { detail });
     case "too-short": return fmt("monReasonTooShort", "Too short ({detail} chars)", { detail });
+    case "low-text": return fmt("monReasonLowText", "Too little visible text ({detail} chars)", { detail });
     case "not-html": return strings.monReasonNotHtml || "Missing HTML tags";
     case "parked": return strings.monReasonParked || "Parked / for-sale page";
     case "redirect-stub": return strings.monReasonRedirectStub || "Redirect stub page";
     case "empty-page": return strings.monReasonEmptyPage || "Empty page";
     case "cloudflare": return strings.monReasonCloudflare || "Cloudflare captcha";
     case "nsfw": return strings.monReasonNsfw || "Filtered 18+ / casino content";
+    case "stop-word": return fmt("monReasonStopWord", "Matched stop word ({detail})", { detail });
+    case "deep-miss": return strings.monReasonDeepMiss || "No inner page found (Deep Jump)";
     case "visited": return strings.monReasonVisited || "Already visited";
     case "aborted": return strings.monReasonAborted || "Cancelled (winner found)";
     case "timeout": return strings.monReasonTimeout || "Timeout";
@@ -285,6 +430,11 @@ function buildLogEntry(ev) {
       msg.textContent = `${base} [${ev.mode} / ${ev.region}${flags ? ` · ${flags}` : ""}]`;
       break;
     }
+    case "test-start":
+      tag = "TEST";
+      tagClass = "tag-info";
+      msg.append(`${strings.monEvTestStart || "Sandbox URL check"}: `, makeLink(ev.url));
+      break;
     case "search-retry":
       tag = "RETRY";
       tagClass = "tag-warn";
@@ -513,6 +663,7 @@ function updateActiveFromEvent(ev) {
 }
 
 function showEmptyPlaceholder() {
+  stopSmoothScroll();
   const box = $("logBox");
   box.innerHTML = "";
   const empty = document.createElement("div");
@@ -520,6 +671,10 @@ function showEmptyPlaceholder() {
   empty.dataset.emptyPlaceholder = "1";
   empty.textContent = strings.monitorLogEmpty || "Waiting for search activity.";
   box.appendChild(empty);
+  prevScrollTop = 0;
+  lastProgrammaticTop = 0;
+  smoothPos = 0;
+  updateScrollBottomBtn();
 }
 
 function appendLogEvent(ev, live) {
@@ -534,12 +689,22 @@ function appendLogEvent(ev, live) {
   if (placeholder) placeholder.remove();
 
   box.appendChild(row);
-  while (box.children.length > MAX_LOG_ROWS) {
-    box.firstElementChild.remove();
-  }
 
-  if ($("autoScroll").checked) {
-    box.scrollTop = box.scrollHeight;
+  const keepPos = userPausedScroll || (!$("autoScroll").checked && !isLogAtBottom(box));
+  if (!keepPos) {
+    if ($("autoScroll").checked) {
+      if (live) {
+        scrollLogToBottom(false);
+      } else {
+        trimLogRows(box, MAX_LOG_ROWS, false);
+      }
+    } else {
+      trimLogRows(box, MAX_LOG_ROWS, false);
+      updateScrollBottomBtn();
+    }
+  } else {
+    trimLogRows(box, MAX_PAUSED_ROWS, true);
+    updateScrollBottomBtn();
   }
 }
 
@@ -551,6 +716,7 @@ function connect() {
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "snapshot") {
       activeProbes.clear();
+      stopSmoothScroll();
       renderState(msg.state);
       $("logBox").innerHTML = "";
       const events = msg.events || [];
@@ -559,7 +725,11 @@ function connect() {
       } else {
         for (const ev of events) appendLogEvent(ev, false);
         if ($("autoScroll").checked) {
-          $("logBox").scrollTop = $("logBox").scrollHeight;
+          userPausedScroll = false;
+          pauseLockUntil = 0;
+          scrollLogToBottom(true);
+        } else {
+          updateScrollBottomBtn();
         }
       }
       renderActiveProbes();
@@ -575,6 +745,8 @@ function connect() {
       return;
     }
     if (msg.type === "cleared") {
+      userPausedScroll = false;
+      pauseLockUntil = 0;
       renderState(msg.state);
       showEmptyPlaceholder();
     }
@@ -617,7 +789,74 @@ $("settingsBtn").addEventListener("click", () => {
 
 $("showAborted").addEventListener("change", (e) => {
   $("logBox").classList.toggle("hide-aborted", !e.target.checked);
+  if ($("autoScroll").checked && !userPausedScroll) {
+    scrollLogToBottom(true);
+  } else {
+    updateScrollBottomBtn();
+  }
 });
+
+$("autoScroll").addEventListener("change", (e) => {
+  if (e.target.checked) {
+    userPausedScroll = false;
+    pauseLockUntil = 0;
+    scrollLogToBottom(false);
+  } else {
+    stopSmoothScroll();
+    updateScrollBottomBtn();
+  }
+});
+
+$("smoothScroll").addEventListener("change", (e) => {
+  if (!e.target.checked && $("autoScroll").checked && !userPausedScroll) {
+    scrollLogToBottom(true);
+  }
+});
+
+$("logBox").addEventListener("wheel", (e) => {
+  const box = $("logBox");
+  if (e.deltaY < 0 && $("autoScroll").checked && box.scrollHeight > box.clientHeight + 2) {
+    stopSmoothScroll();
+    userPausedScroll = true;
+    pauseLockUntil = Date.now() + 300;
+    updateScrollBottomBtn();
+  } else if (e.deltaY > 0) {
+    pauseLockUntil = 0;
+  }
+}, { passive: true });
+
+$("logBox").addEventListener("scroll", () => {
+  const box = $("logBox");
+  const currentTop = box.scrollTop;
+  const movedUp = currentTop < prevScrollTop - 1;
+  prevScrollTop = currentTop;
+
+  if (isProgrammaticScroll && Math.abs(currentTop - lastProgrammaticTop) <= 2) {
+    return;
+  }
+  stopSmoothScroll();
+
+  if (movedUp || Date.now() < pauseLockUntil) {
+    if ($("autoScroll").checked && box.scrollHeight > box.clientHeight + 2) {
+      userPausedScroll = true;
+    }
+  } else if (isLogAtBottom(box)) {
+    userPausedScroll = false;
+    scrollLogToBottom(true);
+    return;
+  } else if ($("autoScroll").checked) {
+    userPausedScroll = true;
+  }
+  updateScrollBottomBtn();
+});
+
+$("scrollBottomBtn").addEventListener("click", () => {
+  userPausedScroll = false;
+  pauseLockUntil = 0;
+  scrollLogToBottom(false);
+});
+
+window.addEventListener("resize", updateScrollBottomBtn);
 
 $("copyLogBtn").addEventListener("click", async () => {
   if (!getVisibleLogRows().length && !activeProbes.size) {

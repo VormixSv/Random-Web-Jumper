@@ -25,6 +25,12 @@
       --danger-border: #7f1d1d;
       --danger-text: #fca5a5;
       --danger-icon: #f87171;
+      --warn-bg: #451a03;
+      --warn-border: #92400e;
+      --warn-text: #fcd34d;
+      --ok-bg: #14532d;
+      --ok-border: #166534;
+      --ok-text: #86efac;
       --toast-bg: #14532d;
       --toast-text: #bbf7d0;
       --toast-err-bg: #7f1d1d;
@@ -89,7 +95,7 @@
       font-weight: 600;
     }
 
-    button.primary:hover {
+    button.primary:hover:not(:disabled) {
       background: var(--accent);
       color: #fff;
     }
@@ -98,6 +104,12 @@
       padding: 4px 9px;
       font-size: 0.78rem;
       border-radius: 6px;
+    }
+
+    button.mini.is-on {
+      border-color: var(--accent);
+      background: var(--accent-bg);
+      color: var(--accent-heading);
     }
 
     .card {
@@ -322,7 +334,89 @@
       font-size: 0.86rem;
     }
 
+    .visited-panel {
+      margin-left: 24px;
+      padding: 10px 12px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .visited-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .visited-toolbar input {
+      flex: 1 1 180px;
+      min-width: 0;
+      padding: 6px 8px;
+      font-size: 0.86rem;
+    }
+
+    .visited-summary {
+      font-size: 0.8rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .visited-list {
+      display: grid;
+      gap: 4px;
+      max-height: 260px;
+      overflow-y: auto;
+    }
+
+    .visited-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      background: var(--field);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      min-width: 0;
+    }
+
+    .visited-url {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--accent-light);
+      text-decoration: none;
+      font-size: 0.82rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .visited-url:hover {
+      text-decoration: underline;
+    }
+
+    button.visited-del {
+      flex-shrink: 0;
+      background: none;
+      border: 0;
+      padding: 0 4px;
+      color: var(--danger-icon);
+      font-weight: 700;
+      font-size: 1rem;
+      line-height: 1;
+    }
+
+    button.visited-del:hover {
+      background: none;
+      color: #fff;
+    }
+
     .keyword-sub {
+      margin-top: 8px;
       margin-left: 24px;
       display: grid;
       gap: 6px;
@@ -338,12 +432,22 @@
     }
 
     .dev-note {
-      margin: 0 0 14px;
+      margin: 0 0 12px;
       padding: 9px 12px;
       border-radius: 8px;
       background: var(--inset);
       border: 1px solid var(--border);
       color: var(--text-soft);
+      font-size: 0.83rem;
+    }
+
+    .dev-warn {
+      margin: 0 0 14px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
       font-size: 0.83rem;
     }
 
@@ -385,13 +489,21 @@
       grid-column: 1 / -1;
     }
 
+    .dev-label-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
     .dev-field label {
       font-size: 0.8rem;
       color: var(--muted);
     }
 
     .dev-field input[type="number"],
-    .dev-field input[type="text"] {
+    .dev-field input[type="text"],
+    .dev-field select {
       width: 100%;
       padding: 6px 8px;
       font-size: 0.88rem;
@@ -420,6 +532,76 @@
     .dev-check input {
       accent-color: var(--accent);
       margin: 0;
+    }
+
+    .dev-field.is-modified,
+    .dev-check.is-modified {
+      border-color: var(--accent);
+      background: var(--accent-bg);
+    }
+
+    .dev-field.is-modified label,
+    .dev-check.is-modified span {
+      color: var(--accent-heading);
+    }
+
+    button.dev-reset-one {
+      margin-left: auto;
+      flex-shrink: 0;
+      background: transparent;
+      border: 0;
+      padding: 0 3px;
+      color: var(--accent-light);
+      font-size: 0.86rem;
+      line-height: 1;
+    }
+
+    button.dev-reset-one:hover {
+      background: transparent;
+      color: #fff;
+    }
+
+    .dev-sub-actions {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .dev-test-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .dev-test-row input {
+      flex: 1 1 220px;
+      min-width: 0;
+    }
+
+    .dev-test-result {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: var(--inset);
+      border: 1px solid var(--border);
+      font-size: 0.84rem;
+      color: var(--text-soft);
+      word-break: break-word;
+    }
+
+    .dev-test-result.is-pass {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .dev-test-result.is-fail {
+      background: var(--danger-border);
+      border-color: var(--danger-icon);
+      color: var(--danger-text);
     }
 
     .stats-grid {
@@ -467,14 +649,19 @@
       cursor: pointer;
     }
 
-    button:hover { background: var(--border-strong); }
+    button:hover:not(:disabled) { background: var(--border-strong); }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
 
     button.danger {
       border-color: var(--danger-border);
       color: var(--danger-text);
     }
 
-    button.danger:hover {
+    button.danger:hover:not(:disabled) {
       background: var(--danger-border);
       color: #fff;
     }
@@ -775,7 +962,7 @@
     </div>
 
     <div class="card">
-      <h2 data-i18n="secSource">1. Where to find sites</h2>
+      <h2 data-i18n="secSource">1. Where to find sites & filters</h2>
       <div class="radio-group">
         <label class="radio-card">
           <input type="radio" name="sourceMode" value="generator">
@@ -799,47 +986,63 @@
           </div>
         </label>
       </div>
-    </div>
 
-    <div class="card">
-      <h2 data-i18n="secRandom">2. Randomness & Region</h2>
-      <div class="row">
-        <label for="slider"><strong data-i18n="chaosLabel">Chaos level (for Generator):</strong></label>
-        <span class="val" id="valText">50%</span>
+      <div class="field hidden" id="chaosBox">
+        <div class="row">
+          <label for="slider"><strong data-i18n="chaosLabel">Chaos level (for Generator):</strong></label>
+          <span class="val" id="valText">50%</span>
+        </div>
+        <input id="slider" type="range" min="1" max="100" value="50">
+        <div class="desc" id="descText"></div>
       </div>
-      <input id="slider" type="range" min="1" max="100" value="50">
-      <div class="desc" id="descText"></div>
 
-      <div class="field">
-        <label class="field-label" for="regionSelect">
-          <strong data-i18n="regionLabel">Region / domain filter (for Generator and SSL stream):</strong>
-        </label>
-        <select id="regionSelect">
-          <option value="all" data-i18n="regAll">Whole World (80+ zones)</option>
-          <option value="classic" data-i18n="regClassic">Classic (.com, .org, .net, .io, .dev, .app)</option>
-          <option value="europe" data-i18n="regEurope">Europe (.de, .uk, .fr, .nl, .ch, .se, .pl, .it, .es...)</option>
-          <option value="cis" data-i18n="regCis">CIS & nearby (.ru, .su, .ua, .by, .kz, .am, .ge...)</option>
-          <option value="asia" data-i18n="regAsia">Asia (.jp, .kr, .cn, .tw, .sg, .in, .th, .vn...)</option>
-          <option value="americas" data-i18n="regAmericas">Americas & Oceania (.us, .ca, .br, .mx, .ar, .au, .nz)</option>
-          <option value="exotic" data-i18n="regExotic">Exotic & niche (.tv, .gg, .ai, .to, .ly, .is, .xyz, .art)</option>
-        </select>
+      <div id="domainFiltersBox">
+        <div class="field">
+          <label class="field-label" for="regionSelect">
+            <strong data-i18n="regionLabel">Region / domain filter (for Generator and SSL stream):</strong>
+          </label>
+          <select id="regionSelect">
+            <option value="all" data-i18n="regAll">Whole World (80+ zones)</option>
+            <option value="classic" data-i18n="regClassic">Classic (.com, .org, .net, .io, .dev, .app)</option>
+            <option value="europe" data-i18n="regEurope">Europe (.de, .uk, .fr, .nl, .ch, .se, .pl, .it, .es...)</option>
+            <option value="cis" data-i18n="regCis">CIS & nearby (.ru, .su, .ua, .by, .kz, .am, .ge...)</option>
+            <option value="asia" data-i18n="regAsia">Asia (.jp, .kr, .cn, .tw, .sg, .in, .th, .vn...)</option>
+            <option value="americas" data-i18n="regAmericas">Americas & Oceania (.us, .ca, .br, .mx, .ar, .au, .nz)</option>
+            <option value="exotic" data-i18n="regExotic">Exotic & niche (.tv, .gg, .ai, .to, .ly, .is, .xyz, .art)</option>
+          </select>
 
-        <div class="subregion-box hidden" id="subregionBox">
-          <div class="subregion-head">
-            <span class="subregion-title" data-i18n="subregionTitle">Allowed zones in selected region:</span>
-            <div class="subregion-actions">
-              <button id="subregionAllBtn" class="mini" type="button" data-i18n="subregionAllBtn">Select all</button>
-              <button id="subregionNoneBtn" class="mini" type="button" data-i18n="subregionNoneBtn">Clear</button>
+          <div class="subregion-box hidden" id="subregionBox">
+            <div class="subregion-head">
+              <span class="subregion-title" data-i18n="subregionTitle">Allowed zones in selected region:</span>
+              <div class="subregion-actions">
+                <button id="subregionAllBtn" class="mini" type="button" data-i18n="subregionAllBtn">Select all</button>
+                <button id="subregionNoneBtn" class="mini" type="button" data-i18n="subregionNoneBtn">Clear</button>
+              </div>
             </div>
+            <div class="subregion-grid" id="subregionGrid"></div>
+            <div class="subregion-warn hidden" id="subregionWarn" data-i18n="subregionWarn">No zones selected — all zones of this region will be used.</div>
           </div>
-          <div class="subregion-grid" id="subregionGrid"></div>
-          <div class="subregion-warn hidden" id="subregionWarn" data-i18n="subregionWarn">No zones selected — all zones of this region will be used.</div>
+        </div>
+
+        <div class="field">
+          <label class="check-row">
+            <input id="domainKeywordEnabled" type="checkbox">
+            <div>
+              <strong data-i18n="optDomainKeyword">Require word(s) in domain name</strong>
+              <small data-i18n="optDomainKeywordDesc">Searches only for websites whose domain contains any of your words, separated by commas (for Generator and SSL stream)</small>
+            </div>
+          </label>
+          <div class="keyword-sub hidden" id="domainKeywordBox">
+            <input id="domainKeyword" type="text" data-i18n-placeholder="domainKeywordPlaceholder" placeholder="Example: blog, radio, game">
+            <small class="keyword-warn hidden" id="domainKeywordAsciiWarn" data-i18n="domainKeywordAsciiWarn">Use Latin letters, digits, hyphens, or commas to separate words (a–z, 0–9, -, ,).</small>
+            <small class="keyword-warn hidden" id="domainKeywordNsfwWarn" data-i18n="domainKeywordNsfwWarn">Enable "Uncensored" below so 18+ or gambling words are not blocked.</small>
+          </div>
         </div>
       </div>
     </div>
 
     <div class="card">
-      <h2 data-i18n="secBehavior">3. Behavior & Modes</h2>
+      <h2 data-i18n="secBehavior">2. Behavior & Modes</h2>
       <div class="toggles">
         <label class="check-row">
           <input id="openInCurrentTab" type="checkbox">
@@ -886,6 +1089,19 @@
             </small>
           </div>
         </label>
+        <div class="inline-sub">
+          <button id="toggleVisitedBtn" class="mini" type="button" data-i18n="btnShowVisited">View saved URLs</button>
+        </div>
+        <div class="visited-panel hidden" id="visitedPanel">
+          <div class="visited-toolbar">
+            <input id="visitedSearchInput" type="text" data-i18n-placeholder="visitedFilterPlaceholder" placeholder="Filter saved URLs...">
+            <span class="visited-summary" id="visitedSummary">0 of 0</span>
+          </div>
+          <div class="visited-list" id="visitedList"></div>
+          <div>
+            <button id="visitedMoreBtn" class="mini hidden" type="button"></button>
+          </div>
+        </div>
 
         <label class="check-row">
           <input id="deepJump" type="checkbox">
@@ -936,19 +1152,6 @@
         </label>
 
         <label class="check-row">
-          <input id="domainKeywordEnabled" type="checkbox">
-          <div>
-            <strong data-i18n="optDomainKeyword">Require word in domain name</strong>
-            <small data-i18n="optDomainKeywordDesc">Searches only for websites whose domain contains your text (for Generator and SSL stream)</small>
-          </div>
-        </label>
-        <div class="keyword-sub hidden" id="domainKeywordBox">
-          <input id="domainKeyword" type="text" data-i18n-placeholder="domainKeywordPlaceholder" placeholder="Example: blog, radio, game">
-          <small class="keyword-warn hidden" id="domainKeywordAsciiWarn" data-i18n="domainKeywordAsciiWarn">Use Latin letters, digits, or hyphens (a–z, 0–9, -).</small>
-          <small class="keyword-warn hidden" id="domainKeywordNsfwWarn" data-i18n="domainKeywordNsfwWarn">Enable "Uncensored" above so 18+ or gambling words are not blocked.</small>
-        </div>
-
-        <label class="check-row">
           <input id="devMode" type="checkbox">
           <div>
             <strong data-i18n="optDevMode">Developer mode (advanced limits & timeouts)</strong>
@@ -966,9 +1169,15 @@
     <div class="card hidden" id="devCard">
       <div class="card-head">
         <h2 data-i18n="secDev">Developer Settings</h2>
-        <button id="resetDevBtn" class="danger" type="button" data-i18n="btnResetDev">Reset developer settings</button>
+        <div class="btn-row">
+          <button id="exportDevBtn" type="button" data-i18n="btnExportDev">Export (.json)</button>
+          <button id="importDevBtn" type="button" data-i18n="btnImportDev">Import (.json)</button>
+          <button id="resetDevBtn" class="danger" type="button" data-i18n="btnResetDev">Reset developer settings</button>
+          <input id="importDevInput" class="hidden" type="file" accept=".json,application/json">
+        </div>
       </div>
       <div class="dev-note" data-i18n="devActiveNote">Active only while Developer mode is checked above. Unchecking disables these overrides immediately without deleting them.</div>
+      <div class="dev-warn hidden" id="devHeavyWarn" data-i18n="devHeavyWarn">High concurrency or timeout values are set — searches may consume extra CPU and bandwidth.</div>
 
       <div class="dev-section">
         <h3 data-i18n="devGroupTimeouts">Timeouts (ms)</h3>
@@ -992,6 +1201,10 @@
           <div class="dev-field">
             <label for="dev_cdxTimeoutMs" data-i18n="devCdxTimeout">Wayback CDX timeout (ms)</label>
             <input id="dev_cdxTimeoutMs" type="number" min="500" max="60000" step="100">
+          </div>
+          <div class="dev-field">
+            <label for="dev_ctListTimeoutMs" data-i18n="devCtListTimeout">CT log list timeout (ms)</label>
+            <input id="dev_ctListTimeoutMs" type="number" min="500" max="60000" step="100">
           </div>
           <div class="dev-field">
             <label for="dev_ctSthTimeoutMs" data-i18n="devCtSthTimeout">CT log STH timeout (ms)</label>
@@ -1027,6 +1240,14 @@
             <label for="dev_preloadTimeoutMaxMs" data-i18n="devPreloadTimeoutMax">Preload batch timeout max (ms)</label>
             <input id="dev_preloadTimeoutMaxMs" type="number" min="500" max="30000" step="100">
           </div>
+          <div class="dev-field">
+            <label for="dev_retryDelayMs" data-i18n="devRetryDelayMs">Retry pause (ms)</label>
+            <input id="dev_retryDelayMs" type="number" min="0" max="30000" step="50">
+          </div>
+          <div class="dev-field">
+            <label for="dev_retryMaxAttempts" data-i18n="devRetryMaxAttempts">Max retry attempts (0 = unlimited)</label>
+            <input id="dev_retryMaxAttempts" type="number" min="0" max="500">
+          </div>
         </div>
       </div>
 
@@ -1040,6 +1261,14 @@
           <div class="dev-field">
             <label for="dev_genMaxBatches" data-i18n="devGenMaxBatches">Generator max batches</label>
             <input id="dev_genMaxBatches" type="number" min="1" max="150">
+          </div>
+          <div class="dev-field">
+            <label for="dev_genMinLength" data-i18n="devGenMinLength">Generator min name length</label>
+            <input id="dev_genMinLength" type="number" min="1" max="30">
+          </div>
+          <div class="dev-field">
+            <label for="dev_genMaxLength" data-i18n="devGenMaxLength">Generator max name length</label>
+            <input id="dev_genMaxLength" type="number" min="1" max="63">
           </div>
           <div class="dev-field">
             <label for="dev_ipBatchSize" data-i18n="devIpBatchSize">IP batch size</label>
@@ -1062,6 +1291,18 @@
             <input id="dev_sslMaxLogs" type="number" min="1" max="30">
           </div>
           <div class="dev-field">
+            <label for="dev_sslLogConcurrency" data-i18n="devSslLogConcurrency">SSL CT log concurrency (0 = auto)</label>
+            <input id="dev_sslLogConcurrency" type="number" min="0" max="16">
+          </div>
+          <div class="dev-field">
+            <label for="dev_sslLogType" data-i18n="devSslLogType">SSL CT log type</label>
+            <select id="dev_sslLogType">
+              <option value="all" data-i18n="devSslLogTypeAll">All (RFC6962 + Tiled)</option>
+              <option value="rfc6962" data-i18n="devSslLogTypeRfc">Only RFC6962</option>
+              <option value="tiled" data-i18n="devSslLogTypeTiled">Only Tiled</option>
+            </select>
+          </div>
+          <div class="dev-field">
             <label for="dev_sslTargetCount" data-i18n="devSslTargetCount">SSL target domain pool</label>
             <input id="dev_sslTargetCount" type="number" min="1" max="200">
           </div>
@@ -1073,6 +1314,43 @@
             <label for="dev_sslMaxOffset" data-i18n="devSslMaxOffset">SSL max log offset (0 = entire tree)</label>
             <input id="dev_sslMaxOffset" type="number" min="0" max="50000000" step="100">
           </div>
+          <div class="dev-field">
+            <label for="dev_sslMaxSubdomainDots" data-i18n="devSslMaxSubdomainDots">SSL max dots in domain (0 = any)</label>
+            <input id="dev_sslMaxSubdomainDots" type="number" min="0" max="10">
+          </div>
+          <div class="dev-field">
+            <label for="dev_ctLogCacheMinutes" data-i18n="devCtLogCacheMinutes">CT log list cache (minutes)</label>
+            <input id="dev_ctLogCacheMinutes" type="number" min="0" max="1440">
+          </div>
+          <div class="dev-field wide">
+            <label for="dev_customWords" data-i18n="devCustomWords">Custom generator words (comma-separated)</label>
+            <input id="dev_customWords" type="text" data-i18n-placeholder="devCustomWordsPlaceholder" placeholder="Example: synth, retro, cyber">
+          </div>
+        </div>
+        <div class="dev-checks">
+          <label class="dev-check">
+            <input id="dev_genAllowDigits" type="checkbox">
+            <span data-i18n="devGenAllowDigits">Generator: allow digits</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_genAllowHyphens" type="checkbox">
+            <span data-i18n="devGenAllowHyphens">Generator: allow hyphens</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_customWordsReplace" type="checkbox">
+            <span data-i18n="devCustomWordsReplace">Custom words: replace built-in dictionary</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_sslFilterInfraSubdomains" type="checkbox">
+            <span data-i18n="devSslFilterInfraSubdomains">SSL: skip technical subdomains (mail, cpanel...)</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_sslUseApexDomain" type="checkbox">
+            <span data-i18n="devSslUseApexDomain">SSL: use root domain instead of subdomain</span>
+          </label>
+        </div>
+        <div class="dev-sub-actions">
+          <button id="clearCtCacheBtn" class="mini" type="button" data-i18n="btnClearCtCache">Clear CT logs cache</button>
         </div>
       </div>
 
@@ -1084,8 +1362,16 @@
             <input id="dev_minHtmlLength" type="number" min="0" max="100000" step="50">
           </div>
           <div class="dev-field">
+            <label for="dev_minVisibleTextLength" data-i18n="devMinVisibleTextLength">Min visible text (chars, 0 = off)</label>
+            <input id="dev_minVisibleTextLength" type="number" min="0" max="50000" step="25">
+          </div>
+          <div class="dev-field">
             <label for="dev_htmlReadLimit" data-i18n="devHtmlReadLimit">HTML read limit (chars)</label>
             <input id="dev_htmlReadLimit" type="number" min="512" max="524288" step="512">
+          </div>
+          <div class="dev-field">
+            <label for="dev_maxClientRedirects" data-i18n="devMaxClientRedirects">Max client redirects (meta/JS)</label>
+            <input id="dev_maxClientRedirects" type="number" min="0" max="10">
           </div>
           <div class="dev-field">
             <label for="dev_deepReadLimit" data-i18n="devDeepReadLimit">Deep Jump read limit (chars)</label>
@@ -1094,6 +1380,18 @@
           <div class="dev-field">
             <label for="dev_deepMaxCandidates" data-i18n="devDeepMaxCandidates">Deep Jump max links</label>
             <input id="dev_deepMaxCandidates" type="number" min="1" max="500">
+          </div>
+          <div class="dev-field">
+            <label for="dev_deepMaxTries" data-i18n="devDeepMaxTries">Deep Jump max link tries</label>
+            <input id="dev_deepMaxTries" type="number" min="1" max="10">
+          </div>
+          <div class="dev-field wide">
+            <label for="dev_customStopWords" data-i18n="devCustomStopWords">Custom stop words (comma-separated, domain or HTML)</label>
+            <input id="dev_customStopWords" type="text" data-i18n-placeholder="devCustomStopWordsPlaceholder" placeholder="Example: crypto, airdrop, seo">
+          </div>
+          <div class="dev-field wide">
+            <label for="dev_customParkedPhrases" data-i18n="devCustomParkedPhrases">Extra parked-page phrases (comma-separated)</label>
+            <input id="dev_customParkedPhrases" type="text" data-i18n-placeholder="devCustomParkedPhrasesPlaceholder" placeholder="Example: domain expired, parked by">
           </div>
         </div>
         <div class="dev-checks">
@@ -1106,8 +1404,16 @@
             <span data-i18n="devSkipParkedFilter">Disable parked-domain filter</span>
           </label>
           <label class="dev-check">
+            <input id="dev_skipEmptyPageFilter" type="checkbox">
+            <span data-i18n="devSkipEmptyPageFilter">Disable empty-page filter</span>
+          </label>
+          <label class="dev-check">
             <input id="dev_skipBlockedRedirects" type="checkbox">
             <span data-i18n="devSkipBlockedRedirects">Allow registrar redirects</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_deepSkipRootFallback" type="checkbox">
+            <span data-i18n="devDeepSkipRootFallback">Deep Jump: skip site if no inner page</span>
           </label>
           <label class="dev-check">
             <input id="dev_genHttpFallback" type="checkbox">
@@ -1144,6 +1450,10 @@
             <input id="dev_visitedHistoryLimit" type="number" min="50" max="50000" step="100">
           </div>
           <div class="dev-field">
+            <label for="dev_jumpHistoryLimit" data-i18n="devJumpHistoryLimit">Max Back button history size</label>
+            <input id="dev_jumpHistoryLimit" type="number" min="10" max="2000" step="10">
+          </div>
+          <div class="dev-field">
             <label for="dev_preloadDelayMs" data-i18n="devPreloadDelayMs">Preload delay after jump (ms)</label>
             <input id="dev_preloadDelayMs" type="number" min="0" max="15000" step="50">
           </div>
@@ -1156,11 +1466,30 @@
             <input id="dev_customTlds" type="text" data-i18n-placeholder="devCustomTldsPlaceholder" placeholder="Example: su, to, art, museum">
           </div>
         </div>
+        <div class="dev-checks">
+          <label class="dev-check">
+            <input id="dev_archiveForSsl" type="checkbox">
+            <span data-i18n="devArchiveForSsl">Time Machine: also check SSL domains</span>
+          </label>
+          <label class="dev-check">
+            <input id="dev_preloadOnSettingsChange" type="checkbox">
+            <span data-i18n="devPreloadOnSettingsChange">Preload immediately on settings change</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="dev-section">
+        <h3 data-i18n="devGroupTest">URL Probe Sandbox</h3>
+        <div class="dev-test-row">
+          <input id="devTestUrl" type="text" data-i18n-placeholder="devTestUrlPlaceholder" placeholder="Example: https://example.com or example.com">
+          <button id="devTestBtn" class="primary" type="button" data-i18n="btnDevTest">Test URL</button>
+        </div>
+        <div class="dev-test-result hidden" id="devTestResult"></div>
       </div>
     </div>
 
     <div class="card">
-      <h2 data-i18n="secStats">4. Explorer Stats</h2>
+      <h2 data-i18n="secStats">3. Explorer Stats</h2>
       <div class="stats-grid">
         <div class="stat-box">
           <div class="stat-num" id="statChecked">0</div>
@@ -1183,7 +1512,7 @@
     </div>
 
     <div class="card">
-      <h2 data-i18n="secBan">5. Banned Domains</h2>
+      <h2 data-i18n="secBan">4. Banned Domains</h2>
       <div class="ban-input-row">
         <input id="banInput" type="text" data-i18n-placeholder="banPlaceholder" placeholder="Example: badsite.com or 1.2.3.4">
         <button id="addBanBtn" data-i18n="btnBan">Ban</button>

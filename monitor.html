@@ -273,6 +273,10 @@
 
     .controls-inline input { accent-color: var(--accent); }
 
+    .log-wrap {
+      position: relative;
+    }
+
     .log-box {
       background: var(--inset);
       border: 1px solid var(--border);
@@ -280,6 +284,7 @@
       max-height: 55vh;
       min-height: 220px;
       overflow-y: auto;
+      overflow-anchor: none;
       padding: 8px;
       display: flex;
       flex-direction: column;
@@ -290,6 +295,29 @@
 
     .log-box.hide-aborted .log-aborted {
       display: none;
+    }
+
+    button.scroll-bottom-btn {
+      position: absolute;
+      right: 18px;
+      bottom: 14px;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--accent-bg);
+      border: 1px solid var(--accent);
+      color: var(--accent-heading);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      z-index: 3;
+    }
+
+    button.scroll-bottom-btn:hover:not(:disabled) {
+      background: var(--accent);
+      color: #fff;
     }
 
     .log-row {
@@ -344,6 +372,8 @@
       color: var(--muted-dim);
       font-size: 0.84rem;
     }
+
+    .hidden { display: none !important; }
 
     .status-bar {
       position: fixed;
@@ -421,6 +451,10 @@
             <span data-i18n="monitorAutoScroll">Auto-scroll</span>
           </label>
           <label>
+            <input id="smoothScroll" type="checkbox" checked>
+            <span data-i18n="monitorSmoothScroll">Smooth scroll</span>
+          </label>
+          <label>
             <input id="showAborted" type="checkbox">
             <span data-i18n="monitorShowAborted">Show cancelled</span>
           </label>
@@ -428,7 +462,15 @@
           <button id="downloadLogBtn" class="mini" type="button" data-i18n="monitorBtnDownloadLog">Download .log</button>
         </div>
       </div>
-      <div class="log-box hide-aborted" id="logBox"></div>
+      <div class="log-wrap">
+        <div class="log-box hide-aborted" id="logBox"></div>
+        <button id="scrollBottomBtn" class="scroll-bottom-btn hidden" type="button" aria-label="↓">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14"></path>
+            <path d="m19 12-7 7-7-7"></path>
+          </svg>
+        </button>
+      </div>
     </div>
   </div>
 

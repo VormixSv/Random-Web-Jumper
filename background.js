@@ -4,6 +4,7 @@ const DEV_DEFAULTS = {
   ipHttpTimeoutMs: 2000,
   deepTimeoutMs: 2200,
   cdxTimeoutMs: 4500,
+  ctListTimeoutMs: 3500,
   ctSthTimeoutMs: 2500,
   ctEntriesTimeoutMs: 3500,
   jumpGraceMinMs: 400,
@@ -11,9 +12,17 @@ const DEV_DEFAULTS = {
   jumpMaxCandidates: 5,
   preloadTimeoutMinMs: 2500,
   preloadTimeoutMaxMs: 5500,
+  retryDelayMs: 400,
+  retryMaxAttempts: 0,
   genBatchSize: 10,
   genMaxBatches: 14,
+  genMinLength: 2,
+  genMaxLength: 10,
+  genAllowDigits: true,
+  genAllowHyphens: true,
   genHttpFallback: false,
+  customWords: "",
+  customWordsReplace: false,
   ipBatchSize: 16,
   ipMaxBatches: 16,
   ipTryHttpFirst: false,
@@ -21,22 +30,38 @@ const DEV_DEFAULTS = {
   sslChunkSize: 10,
   sslRounds: 2,
   sslMaxLogs: 6,
+  sslLogConcurrency: 0,
+  sslLogType: "all",
   sslTargetCount: 15,
   sslEntriesPerLog: 30,
   sslMaxOffset: 0,
+  sslMaxSubdomainDots: 0,
+  sslFilterInfraSubdomains: false,
+  sslUseApexDomain: false,
+  ctLogCacheMinutes: 60,
   minHtmlLength: 400,
+  minVisibleTextLength: 0,
   htmlReadLimit: 16384,
+  maxClientRedirects: 2,
   deepReadLimit: 49152,
   deepMaxCandidates: 60,
+  deepMaxTries: 1,
+  deepSkipRootFallback: false,
   requireHtmlTag: true,
   skipParkedFilter: false,
+  skipEmptyPageFilter: false,
   skipBlockedRedirects: false,
+  customStopWords: "",
+  customParkedPhrases: "",
   archiveYearFrom: 1998,
   archiveYearTo: 2015,
   archivePerBatch: 2,
+  archiveForSsl: false,
   customTlds: "",
   visitedHistoryLimit: 5000,
+  jumpHistoryLimit: 100,
   preloadDelayMs: 300,
+  preloadOnSettingsChange: false,
   monitorMaxHistory: 250
 };
 
@@ -126,6 +151,20 @@ REGION_TLDS.all = [...new Set(Object.values(REGION_TLDS).flat())];
 
 const CLASSIC_MIX_TLDS = "com org net io co dev de uk fr jp info".split(" ");
 
+const SECOND_LEVEL_TLDS = new Set([
+  "co", "com", "org", "net", "edu", "gov", "ac", "ne", "or", "go",
+  "in", "id", "firm", "gen", "ind", "ltd", "plc", "sch", "mil"
+]);
+
+const INFRA_SUBDOMAINS = new Set([
+  "mail", "webmail", "cpanel", "whm", "autodiscover", "autoconfig", "ftp", "sftp",
+  "smtp", "imap", "pop", "pop3", "mx", "ns", "ns1", "ns2", "ns3", "ns4", "dns",
+  "vpn", "remote", "citrix", "owa", "exchange", "localhost", "intranet", "internal",
+  "staging", "api", "cdn", "static", "assets", "status", "monitor", "metrics",
+  "grafana", "kibana", "jenkins", "gitlab", "admin", "panel", "plesk",
+  "directadmin", "phpmyadmin", "sso", "auth", "oauth", "cpcontacts", "cpcalendars"
+]);
+
 const ipv4Int = (a, b, c, d) => ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
 
 const RESERVED_NETS = [
@@ -214,8 +253,9 @@ const PRELOAD_RESET_KEYS = new Set([
 
 const SAN_OID = [0x06, 0x03, 0x55, 0x1d, 0x11];
 
-const ctLogCache = { logs: null, expiresAt: 0 };
+const ctLogCache = { logs: null, fetchedAt: 0 };
 const preload = { ready: null, pending: null, ctrl: null, gen: 0 };
+const activeTestCtrls = new Set();
 let preloadTimer = null;
 let jumping = false;
 let jumpCtrl = null;
@@ -264,6 +304,26 @@ function parseCustomTlds(raw) {
   )];
 }
 
+function parseCustomWords(raw) {
+  if (!raw || typeof raw !== "string") return [];
+  return [...new Set(
+    raw.toLowerCase()
+      .split(/[,;\n]+/)
+      .map((s) => s.trim().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").replace(/^-+|-+$/g, ""))
+      .filter((s) => s.length >= 1 && s.length <= 40)
+  )];
+}
+
+function parseCommaList(raw) {
+  if (!raw || typeof raw !== "string") return [];
+  return [...new Set(
+    raw.toLowerCase()
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  )];
+}
+
 function normalizeDomainKeyword(raw) {
   if (!raw || typeof raw !== "string") return "";
   return raw
@@ -276,18 +336,41 @@ function normalizeDomainKeyword(raw) {
     .replace(/^[.-]+|[.-]+$/g, "");
 }
 
-function getActiveDomainKeyword(settings) {
-  if (!settings?.domainKeywordEnabled) return "";
-  return normalizeDomainKeyword(settings.domainKeyword);
+function getActiveDomainKeywords(settings) {
+  if (!settings?.domainKeywordEnabled || typeof settings.domainKeyword !== "string") return [];
+  const groups = [];
+  for (const orPart of settings.domainKeyword.split(/(?:,|(?<=^|\s)OR(?=$|\s))/)) {
+    const orTrimmed = orPart.trim();
+    if (!orTrimmed || orTrimmed === "OR") continue;
+
+    const terms = [];
+    const seen = new Set();
+    for (const andPart of orTrimmed.split(/(?<=^|\s)AND(?=$|\s)/)) {
+      const trimmed = andPart.trim();
+      if (!trimmed || trimmed === "AND") continue;
+      const clean = normalizeDomainKeyword(trimmed);
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        terms.push(clean);
+      }
+    }
+    if (terms.length) groups.push(terms);
+  }
+  return groups;
 }
 
-function matchesDomainKeyword(host, kw) {
-  if (!kw) return true;
+function matchesSingleKeyword(clean, body, kw) {
+  return kw.includes(".") ? clean.includes(kw) : body.includes(kw);
+}
+
+function matchesDomainKeyword(host, keywordGroups) {
+  if (!keywordGroups || !keywordGroups.length) return true;
   const clean = normalizeHost(host);
-  if (kw.includes(".")) return clean.includes(kw);
   const lastDot = clean.lastIndexOf(".");
   const body = lastDot > 0 ? clean.slice(0, lastDot) : clean;
-  return body.includes(kw);
+  return keywordGroups.some((terms) =>
+    terms.every((kw) => matchesSingleKeyword(clean, body, kw))
+  );
 }
 
 function getRegionTlds(settings) {
@@ -318,6 +401,7 @@ function resolveRuntimeCfg(settings) {
       ipHttpTimeoutMs: 2000,
       deepTimeoutMs: 2200,
       cdxTimeoutMs: 4500,
+      ctListTimeoutMs: 3500,
       ctSthTimeoutMs: 2500,
       ctEntriesTimeoutMs: 3500,
       jumpGraceMinMs: 400,
@@ -325,9 +409,17 @@ function resolveRuntimeCfg(settings) {
       jumpMaxCandidates: 5,
       preloadTimeoutMinMs: 2500,
       preloadTimeoutMaxMs: 5500,
+      retryDelayMs: 400,
+      retryMaxAttempts: 0,
       genBatchSize: rnd > 70 ? 14 : rnd > 30 ? 10 : 8,
       genMaxBatches: rnd > 70 ? 22 : rnd > 30 ? 14 : 8,
+      genMinLength: 2,
+      genMaxLength: 10,
+      genAllowDigits: true,
+      genAllowHyphens: true,
       genHttpFallback: false,
+      customWords: [],
+      customWordsReplace: false,
       ipBatchSize: 16,
       ipMaxBatches: 16,
       ipTryHttpFirst: false,
@@ -335,22 +427,38 @@ function resolveRuntimeCfg(settings) {
       sslChunkSize: 10,
       sslRounds: 2,
       sslMaxLogs: settings?.region === "all" ? 4 : 7,
+      sslLogConcurrency: 0,
+      sslLogType: "all",
       sslTargetCount: settings?.region === "all" ? 15 : 8,
       sslEntriesPerLog: 30,
       sslMaxOffset: 0,
+      sslMaxSubdomainDots: 0,
+      sslFilterInfraSubdomains: false,
+      sslUseApexDomain: false,
+      ctLogCacheMinutes: 60,
       minHtmlLength: 400,
+      minVisibleTextLength: 0,
       htmlReadLimit: 16384,
+      maxClientRedirects: 2,
       deepReadLimit: 49152,
       deepMaxCandidates: 60,
+      deepMaxTries: 1,
+      deepSkipRootFallback: false,
       requireHtmlTag: true,
       skipParkedFilter: false,
+      skipEmptyPageFilter: false,
       skipBlockedRedirects: false,
+      customStopWords: [],
+      customParkedPhrases: [],
       archiveYearFrom: 1998,
       archiveYearTo: 2015,
       archivePerBatch: 2,
+      archiveForSsl: false,
       customTlds: [],
       visitedHistoryLimit: 5000,
+      jumpHistoryLimit: 100,
       preloadDelayMs: 300,
+      preloadOnSettingsChange: false,
       monitorMaxHistory: 250
     };
   }
@@ -361,6 +469,8 @@ function resolveRuntimeCfg(settings) {
   const jMax = clampNum(d.jumpGraceMaxMs, jMin, 15000, Math.max(jMin, 900));
   const pMin = clampNum(d.preloadTimeoutMinMs, 500, 30000, 2500);
   const pMax = clampNum(d.preloadTimeoutMaxMs, pMin, 30000, Math.max(pMin, 5500));
+  const gMin = clampNum(d.genMinLength, 1, 30, 2);
+  const gMax = clampNum(d.genMaxLength, gMin, 63, Math.max(gMin, 10));
   return {
     devActive: true,
     probeTimeoutMs: clampNum(d.probeTimeoutMs, 300, 60000, 3000),
@@ -368,6 +478,7 @@ function resolveRuntimeCfg(settings) {
     ipHttpTimeoutMs: clampNum(d.ipHttpTimeoutMs, 300, 60000, 2000),
     deepTimeoutMs: clampNum(d.deepTimeoutMs, 300, 60000, 2200),
     cdxTimeoutMs: clampNum(d.cdxTimeoutMs, 500, 60000, 4500),
+    ctListTimeoutMs: clampNum(d.ctListTimeoutMs, 500, 60000, 3500),
     ctSthTimeoutMs: clampNum(d.ctSthTimeoutMs, 500, 60000, 2500),
     ctEntriesTimeoutMs: clampNum(d.ctEntriesTimeoutMs, 500, 60000, 3500),
     jumpGraceMinMs: jMin,
@@ -375,32 +486,56 @@ function resolveRuntimeCfg(settings) {
     jumpMaxCandidates: clampNum(d.jumpMaxCandidates, 1, 60, 5),
     preloadTimeoutMinMs: pMin,
     preloadTimeoutMaxMs: pMax,
+    retryDelayMs: clampNum(d.retryDelayMs, 0, 30000, 400),
+    retryMaxAttempts: clampNum(d.retryMaxAttempts, 0, 500, 0),
     genBatchSize: clampNum(d.genBatchSize, 1, 80, 10),
     genMaxBatches: clampNum(d.genMaxBatches, 1, 150, 14),
+    genMinLength: gMin,
+    genMaxLength: gMax,
+    genAllowDigits: d.genAllowDigits !== false,
+    genAllowHyphens: d.genAllowHyphens !== false,
     genHttpFallback: Boolean(d.genHttpFallback),
+    customWords: parseCustomWords(d.customWords),
+    customWordsReplace: Boolean(d.customWordsReplace),
     ipBatchSize: clampNum(d.ipBatchSize, 1, 80, 16),
     ipMaxBatches: clampNum(d.ipMaxBatches, 1, 150, 16),
     ipTryHttpFirst: Boolean(d.ipTryHttpFirst),
-    ipHttpFallback: Boolean(d.ipHttpFallback),
+    ipHttpFallback: d.ipHttpFallback !== false,
     sslChunkSize: clampNum(d.sslChunkSize, 1, 60, 10),
     sslRounds: clampNum(d.sslRounds, 1, 30, 2),
     sslMaxLogs: clampNum(d.sslMaxLogs, 1, 30, 6),
+    sslLogConcurrency: clampNum(d.sslLogConcurrency, 0, 16, 0),
+    sslLogType: d.sslLogType === "rfc6962" || d.sslLogType === "tiled" ? d.sslLogType : "all",
     sslTargetCount: clampNum(d.sslTargetCount, 1, 200, 15),
     sslEntriesPerLog: clampNum(d.sslEntriesPerLog, 5, 256, 30),
     sslMaxOffset: clampNum(d.sslMaxOffset, 0, 50000000, 0),
+    sslMaxSubdomainDots: clampNum(d.sslMaxSubdomainDots, 0, 10, 0),
+    sslFilterInfraSubdomains: Boolean(d.sslFilterInfraSubdomains),
+    sslUseApexDomain: Boolean(d.sslUseApexDomain),
+    ctLogCacheMinutes: clampNum(d.ctLogCacheMinutes, 0, 1440, 60),
     minHtmlLength: clampNum(d.minHtmlLength, 0, 100000, 400),
+    minVisibleTextLength: clampNum(d.minVisibleTextLength, 0, 50000, 0),
     htmlReadLimit: clampNum(d.htmlReadLimit, 512, 524288, 16384),
+    maxClientRedirects: clampNum(d.maxClientRedirects, 0, 10, 2),
     deepReadLimit: clampNum(d.deepReadLimit, 1024, 1048576, 49152),
     deepMaxCandidates: clampNum(d.deepMaxCandidates, 1, 500, 60),
+    deepMaxTries: clampNum(d.deepMaxTries, 1, 10, 1),
+    deepSkipRootFallback: Boolean(d.deepSkipRootFallback),
     requireHtmlTag: d.requireHtmlTag !== false,
     skipParkedFilter: Boolean(d.skipParkedFilter),
+    skipEmptyPageFilter: Boolean(d.skipEmptyPageFilter),
     skipBlockedRedirects: Boolean(d.skipBlockedRedirects),
+    customStopWords: parseCommaList(d.customStopWords),
+    customParkedPhrases: parseCommaList(d.customParkedPhrases),
     archiveYearFrom: yFrom,
     archiveYearTo: yTo,
     archivePerBatch: clampNum(d.archivePerBatch, 0, 40, 2),
+    archiveForSsl: Boolean(d.archiveForSsl),
     customTlds: parseCustomTlds(d.customTlds),
     visitedHistoryLimit: clampNum(d.visitedHistoryLimit, 50, 50000, 5000),
+    jumpHistoryLimit: clampNum(d.jumpHistoryLimit, 10, 2000, 100),
     preloadDelayMs: clampNum(d.preloadDelayMs, 0, 15000, 300),
+    preloadOnSettingsChange: Boolean(d.preloadOnSettingsChange),
     monitorMaxHistory: clampNum(d.monitorMaxHistory, 50, 2000, 250)
   };
 }
@@ -609,6 +744,43 @@ async function fetchTileBytes(url, parentSignal, timeoutMs) {
 
 const normalizeHost = (host) => host.toLowerCase().replace(/^www\./, "");
 
+function toApexDomain(host) {
+  const parts = host.split(".").filter(Boolean);
+  if (parts.length <= 2) return host;
+  const tld = parts[parts.length - 1];
+  const sld = parts[parts.length - 2];
+  if (tld.length === 2 && SECOND_LEVEL_TLDS.has(sld) && parts.length >= 4) {
+    return parts.slice(-3).join(".");
+  }
+  return parts.slice(-2).join(".");
+}
+
+function hasInfraSubdomain(host) {
+  const parts = host.split(".");
+  if (parts.length <= 2) return false;
+  for (let i = 0; i < parts.length - 2; i++) {
+    if (INFRA_SUBDOMAINS.has(parts[i])) return true;
+  }
+  return false;
+}
+
+function countDots(host) {
+  let c = 0;
+  for (let i = 0; i < host.length; i++) {
+    if (host.charCodeAt(i) === 46) c++;
+  }
+  return c;
+}
+
+function findMatchedStopWord(text, cfg) {
+  if (!cfg?.customStopWords?.length || !text) return "";
+  const lower = text.toLowerCase();
+  for (const w of cfg.customStopWords) {
+    if (lower.includes(w)) return w;
+  }
+  return "";
+}
+
 function normalizeUrl(raw) {
   try {
     const u = new URL(raw);
@@ -664,9 +836,10 @@ function isUrlUnseen(url, settings, visited) {
   return !settings.noRepeats || !visited.has(normalizeUrl(url));
 }
 
-function canTryHost(host, settings, banned, visited, activeKw = "") {
+function canTryHost(host, settings, banned, visited, activeKeywordGroups = [], cfg = null) {
   if (!isHostAllowed(host, settings, banned)) return false;
-  if (activeKw && settings.sourceMode !== "ip" && !matchesDomainKeyword(host, activeKw)) {
+  if (findMatchedStopWord(host, cfg)) return false;
+  if (activeKeywordGroups.length && settings.sourceMode !== "ip" && !matchesDomainKeyword(host, activeKeywordGroups)) {
     return false;
   }
   if (settings.noRepeats && !settings.deepJump && !settings.timeMachine) {
@@ -744,7 +917,7 @@ function extractClientRedirect(html, baseUrl) {
   }
 }
 
-function detectStubPage(html, readLimit) {
+function detectStubPage(html, readLimit, bodyMatch, targetHtml, visible, cfg) {
   const titleMatch = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleMatch
     ? titleMatch[1].replace(/&hellip;|&#8230;/gi, "...").replace(/\s+/g, " ").trim()
@@ -753,16 +926,12 @@ function detectStubPage(html, readLimit) {
     return "redirect-stub";
   }
 
-  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*)/i);
   if (!bodyMatch && html.length >= readLimit - 200) {
     if (META_REFRESH_RE.test(html)) {
       return "redirect-stub";
     }
     return null;
   }
-
-  const targetHtml = bodyMatch ? bodyMatch[1] : html;
-  const visible = extractVisibleText(targetHtml);
 
   if (visible.length < 250 && META_REFRESH_RE.test(html)) {
     return "redirect-stub";
@@ -776,6 +945,7 @@ function detectStubPage(html, readLimit) {
 
   const completeBody = html.length < readLimit - 200 || /<\/body>/i.test(targetHtml);
   if (
+    !cfg.skipEmptyPageFilter &&
     completeBody &&
     visible.length === 0 &&
     !/<(?:img|video|audio|canvas|iframe|embed|object)\b/i.test(targetHtml) &&
@@ -843,6 +1013,13 @@ async function syncMenus(rebuild) {
   }
 }
 
+function getWordPool(cfg) {
+  if (cfg.customWords.length) {
+    return cfg.customWordsReplace ? cfg.customWords : [...WORDS, ...cfg.customWords];
+  }
+  return WORDS;
+}
+
 function makeSyllableWord() {
   const syllables = Math.random() < 0.7 ? 2 : 3;
   let out = "";
@@ -853,13 +1030,20 @@ function makeSyllableWord() {
   return out.slice(0, 11);
 }
 
-function makeChaosName(allowLong) {
-  const lengths = allowLong ? [2, 3, 3, 4, 4, 4, 5, 5, 6, 7, 8, 9, 10] : [2, 3, 3, 4, 4, 5];
-  const len = pick(lengths);
-  const alphabet = Math.random() < 0.2 ? "abcdefghijklmnopqrstuvwxyz0123456789" : "abcdefghijklmnopqrstuvwxyz";
+function makeChaosName(allowLong, cfg) {
+  let len;
+  if (cfg.genMinLength === 2 && cfg.genMaxLength === 10) {
+    const lengths = allowLong ? [2, 3, 3, 4, 4, 4, 5, 5, 6, 7, 8, 9, 10] : [2, 3, 3, 4, 4, 5];
+    len = pick(lengths);
+  } else {
+    len = randInt(cfg.genMinLength, cfg.genMaxLength);
+  }
+  const alphabet = cfg.genAllowDigits && Math.random() < 0.2
+    ? "abcdefghijklmnopqrstuvwxyz0123456789"
+    : "abcdefghijklmnopqrstuvwxyz";
   let out = "";
   for (let i = 0; i < len; i++) {
-    if (i > 0 && i < len - 1 && len >= 5 && Math.random() < 0.06 && out[i - 1] !== "-") {
+    if (cfg.genAllowHyphens && i > 0 && i < len - 1 && len >= 5 && Math.random() < 0.06 && out[i - 1] !== "-") {
       out += "-";
     } else {
       out += alphabet[Math.floor(Math.random() * alphabet.length)];
@@ -868,50 +1052,48 @@ function makeChaosName(allowLong) {
   return out;
 }
 
-function makeWordCombo() {
+function makeWordCombo(wordPool, cfg) {
   const r = Math.random();
-  if (r < 0.65) return `${pick(WORDS)}${Math.random() < 0.25 ? "-" : ""}${pick(WORDS)}`;
-  if (r < 0.85) return `${pick(WORDS)}${Math.floor(Math.random() * 999)}`;
-  return pick(WORDS);
+  const hyph = cfg.genAllowHyphens && Math.random() < 0.25 ? "-" : "";
+  if (r < 0.65) return `${pick(wordPool)}${hyph}${pick(wordPool)}`;
+  if (r < 0.85 && cfg.genAllowDigits) return `${pick(wordPool)}${Math.floor(Math.random() * 999)}`;
+  return pick(wordPool);
 }
 
-function pickNameByChaos(rnd) {
+function pickNameByChaos(rnd, wordPool, cfg) {
   const r = Math.random() * 100;
-  if (rnd <= 25) return r < 80 ? makeWordCombo() : makeSyllableWord();
-  if (rnd <= 60) return r < 35 ? makeWordCombo() : r < 82 ? makeSyllableWord() : makeChaosName(false);
-  if (rnd <= 85) return r < 10 ? makeWordCombo() : r < 55 ? makeSyllableWord() : makeChaosName(true);
-  return r < 15 ? makeSyllableWord() : makeChaosName(true);
+  if (rnd <= 25) return r < 80 ? makeWordCombo(wordPool, cfg) : makeSyllableWord();
+  if (rnd <= 60) return r < 35 ? makeWordCombo(wordPool, cfg) : r < 82 ? makeSyllableWord() : makeChaosName(false, cfg);
+  if (rnd <= 85) return r < 10 ? makeWordCombo(wordPool, cfg) : r < 55 ? makeSyllableWord() : makeChaosName(true, cfg);
+  return r < 15 ? makeSyllableWord() : makeChaosName(true, cfg);
 }
 
-function makeNameWithKeyword(kw, rnd) {
+function makeNameWithKeyword(kw, rnd, wordPool, cfg) {
   const labelKw = kw.replace(/\./g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-  if (!labelKw) return pickNameByChaos(rnd);
+  if (!labelKw) return pickNameByChaos(rnd, wordPool, cfg);
 
   const pickPart = () => {
     const r = Math.random() * 100;
-    if (rnd <= 25) return r < 82 ? pick(WORDS) : makeSyllableWord();
-    if (rnd <= 60) return r < 40 ? pick(WORDS) : r < 82 ? makeSyllableWord() : makeChaosName(false);
-    if (rnd <= 85) return r < 15 ? pick(WORDS) : r < 55 ? makeSyllableWord() : makeChaosName(true);
-    return r < 20 ? makeSyllableWord() : makeChaosName(true);
+    if (rnd <= 25) return r < 82 ? pick(wordPool) : makeSyllableWord();
+    if (rnd <= 60) return r < 40 ? pick(wordPool) : r < 82 ? makeSyllableWord() : makeChaosName(false, cfg);
+    if (rnd <= 85) return r < 15 ? pick(wordPool) : r < 55 ? makeSyllableWord() : makeChaosName(true, cfg);
+    return r < 20 ? makeSyllableWord() : makeChaosName(true, cfg);
   };
 
+  const hyph = (prob) => (cfg.genAllowHyphens && Math.random() < prob ? "-" : "");
   const roll = Math.random();
   let out;
   if (roll < 0.06) {
     out = labelKw;
   } else if (roll < 0.38) {
-    const sep = Math.random() < 0.25 ? "-" : "";
-    out = `${labelKw}${sep}${pickPart()}`;
+    out = `${labelKw}${hyph(0.25)}${pickPart()}`;
   } else if (roll < 0.70) {
-    const sep = Math.random() < 0.25 ? "-" : "";
-    out = `${pickPart()}${sep}${labelKw}`;
-  } else if (roll < 0.86) {
+    out = `${pickPart()}${hyph(0.25)}${labelKw}`;
+  } else if (roll < 0.86 && cfg.genAllowDigits) {
     const num = Math.floor(Math.random() * (rnd > 60 ? 9999 : 999));
     out = Math.random() < 0.7 ? `${labelKw}${num}` : `${num}${labelKw}`;
   } else {
-    const sep1 = Math.random() < 0.2 ? "-" : "";
-    const sep2 = Math.random() < 0.2 ? "-" : "";
-    out = `${pickPart()}${sep1}${labelKw}${sep2}${pickPart()}`;
+    out = `${pickPart()}${hyph(0.2)}${labelKw}${hyph(0.2)}${pickPart()}`;
   }
 
   out = out.replace(/-+/g, "-").replace(/^-+|-+$/g, "");
@@ -919,10 +1101,66 @@ function makeNameWithKeyword(kw, rnd) {
   return out || labelKw;
 }
 
-function generateDomain(settings, cfg, activeKw = "") {
-  const name = activeKw
-    ? makeNameWithKeyword(activeKw, settings.randomness)
-    : pickNameByChaos(settings.randomness);
+function makeNameWithKeywordGroup(terms, rnd, wordPool, cfg) {
+  if (terms.length === 1) {
+    return makeNameWithKeyword(terms[0], rnd, wordPool, cfg);
+  }
+
+  const cleanTerms = terms
+    .map((kw) => kw.replace(/\./g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30))
+    .filter(Boolean);
+  if (!cleanTerms.length) return pickNameByChaos(rnd, wordPool, cfg);
+  if (cleanTerms.length === 1) return makeNameWithKeyword(cleanTerms[0], rnd, wordPool, cfg);
+
+  const pickPart = () => {
+    const r = Math.random() * 100;
+    if (rnd <= 25) return r < 82 ? pick(wordPool) : makeSyllableWord();
+    if (rnd <= 60) return r < 40 ? pick(wordPool) : r < 82 ? makeSyllableWord() : makeChaosName(false, cfg);
+    if (rnd <= 85) return r < 15 ? pick(wordPool) : r < 55 ? makeSyllableWord() : makeChaosName(true, cfg);
+    return r < 20 ? makeSyllableWord() : makeChaosName(true, cfg);
+  };
+
+  const hyph = (prob) => (cfg.genAllowHyphens && Math.random() < prob ? "-" : "");
+  const ordered = shuffle(cleanTerms);
+  let base = ordered[0];
+  for (let i = 1; i < ordered.length; i++) {
+    base += `${hyph(0.35)}${ordered[i]}`;
+  }
+
+  const roll = Math.random();
+  let out = base;
+  if (roll < 0.30) {
+    out = base;
+  } else if (roll < 0.58) {
+    out = `${base}${hyph(0.25)}${pickPart()}`;
+  } else if (roll < 0.82) {
+    out = `${pickPart()}${hyph(0.25)}${base}`;
+  } else if (cfg.genAllowDigits) {
+    const num = Math.floor(Math.random() * (rnd > 60 ? 9999 : 999));
+    out = Math.random() < 0.7 ? `${base}${num}` : `${num}${base}`;
+  } else {
+    out = `${ordered[0]}${hyph(0.25)}${pickPart()}${hyph(0.25)}${ordered.slice(1).join(hyph(0.25))}`;
+  }
+
+  out = out.replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+  if (out.length > 63) {
+    out = ordered.join("").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63);
+  }
+  return out || cleanTerms[0];
+}
+
+function generateDomain(settings, cfg, activeKeywordGroups = []) {
+  const wordPool = getWordPool(cfg);
+  let name;
+  if (activeKeywordGroups.length) {
+    const poolGroups = settings.uncensored
+      ? activeKeywordGroups
+      : activeKeywordGroups.filter((group) => group.every((kw) => !NSFW_HOST_RE.test(kw)));
+    const chosenGroup = poolGroups.length ? pick(poolGroups) : pick(activeKeywordGroups);
+    name = makeNameWithKeywordGroup(chosenGroup, settings.randomness, wordPool, cfg);
+  } else {
+    name = pickNameByChaos(settings.randomness, wordPool, cfg);
+  }
 
   if (cfg.customTlds.length > 0) {
     return `${name}.${pick(cfg.customTlds)}`;
@@ -991,25 +1229,29 @@ async function pickSubpage(baseUrl, html, parentSignal, settings, visited, cfg) 
       } catch {}
     }
 
-    if (!candidates.size) return baseUrl;
-    const link = linkedAbort(parentSignal, cfg.deepTimeoutMs);
-    try {
-      const res = await fetch(pick([...candidates]), {
-        method: "GET",
-        redirect: "follow",
-        credentials: "omit",
-        cache: "no-store",
-        signal: link.signal
-      });
-      const ct = (res.headers.get("content-type") || "").toLowerCase();
-      if (res.ok && ct.includes("text/html") && isUrlUnseen(res.url, settings, visited)) {
-        return res.url;
+    if (!candidates.size) return cfg.deepSkipRootFallback ? null : baseUrl;
+    const toTry = shuffle([...candidates]).slice(0, cfg.deepMaxTries);
+    for (const candidateUrl of toTry) {
+      if (parentSignal?.aborted) break;
+      const link = linkedAbort(parentSignal, cfg.deepTimeoutMs);
+      try {
+        const res = await fetch(candidateUrl, {
+          method: "GET",
+          redirect: "follow",
+          credentials: "omit",
+          cache: "no-store",
+          signal: link.signal
+        });
+        const ct = (res.headers.get("content-type") || "").toLowerCase();
+        if (res.ok && ct.includes("text/html") && isUrlUnseen(res.url, settings, visited)) {
+          return res.url;
+        }
+      } catch {} finally {
+        link.dispose();
       }
-    } finally {
-      link.dispose();
     }
   } catch {}
-  return baseUrl;
+  return cfg.deepSkipRootFallback ? null : baseUrl;
 }
 
 async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, searchId, cfg) {
@@ -1018,10 +1260,26 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
   let failReason = null;
   let failDetail = "";
   let currentUrl = url;
+  let lastFinalUrl = url;
+  let lastHtmlBytes = 0;
+  let lastVisibleChars = 0;
   const seenChain = new Set([normalizeUrl(url)]);
   emitMonitor("probe-start", { searchId, url });
   try {
-    for (let hop = 0; hop < 3; hop++) {
+    const initHost = extractTargetHost(currentUrl);
+    if (!isHostAllowed(initHost, settings, banned)) {
+      failReason = "host-filtered";
+      failDetail = initHost;
+      throw new Error();
+    }
+    const initStop = findMatchedStopWord(initHost, cfg);
+    if (initStop) {
+      failReason = "stop-word";
+      failDetail = initStop;
+      throw new Error();
+    }
+
+    for (let hop = 0; hop <= cfg.maxClientRedirects; hop++) {
       const res = await fetch(currentUrl, {
         method: "GET",
         redirect: "follow",
@@ -1029,6 +1287,7 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
         cache: "no-store",
         signal: link.signal
       });
+      lastFinalUrl = res.url || currentUrl;
 
       const ct = (res.headers.get("content-type") || "").toLowerCase();
       const mitigated = (res.headers.get("cf-mitigated") || "").toLowerCase();
@@ -1058,6 +1317,12 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
         failDetail = host;
         throw new Error();
       }
+      const hostStop = findMatchedStopWord(host, cfg);
+      if (hostStop) {
+        failReason = "stop-word";
+        failDetail = hostStop;
+        throw new Error();
+      }
 
       if (!ct.includes("text/html")) {
         failReason = "non-html";
@@ -1067,6 +1332,12 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
 
       const readLimit = settings.deepJump ? cfg.deepReadLimit : cfg.htmlReadLimit;
       const html = await readBodyHead(res, readLimit);
+      lastHtmlBytes = html.length;
+      const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*)/i);
+      const targetHtml = bodyMatch ? bodyMatch[1] : html;
+      const visible = extractVisibleText(targetHtml);
+      lastVisibleChars = (!bodyMatch && html.length >= readLimit - 200) ? 0 : visible.length;
+
       const cfChallenge = isCloudflareChallenge(res, html);
 
       if (!res.ok && !cfChallenge) {
@@ -1085,20 +1356,28 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
           failDetail = res.url;
           throw new Error();
         }
+        const elapsed = Date.now() - startedAt;
         emitMonitor("probe-ok", {
           searchId,
           url,
           destUrl: res.url,
           host,
-          ms: Date.now() - startedAt,
+          ms: elapsed,
           bytes: html.length,
           cfChallenge: true
         });
-        return { url: res.url, host, cfChallenge: true };
+        return {
+          url: res.url,
+          host,
+          cfChallenge: true,
+          ms: elapsed,
+          bytes: html.length,
+          visibleChars: lastVisibleChars
+        };
       }
 
-      const stubReason = detectStubPage(html, readLimit);
-      const nextUrl = hop < 2 ? extractClientRedirect(html, res.url) : null;
+      const stubReason = detectStubPage(html, readLimit, bodyMatch, targetHtml, visible, cfg);
+      const nextUrl = hop < cfg.maxClientRedirects ? extractClientRedirect(html, res.url) : null;
 
       if (nextUrl && (html.length < cfg.minHtmlLength || stubReason === "redirect-stub")) {
         const nextNorm = normalizeUrl(nextUrl);
@@ -1112,6 +1391,12 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
           if (!isHostAllowed(nextHost, settings, banned)) {
             failReason = "host-filtered";
             failDetail = nextHost;
+            throw new Error();
+          }
+          const nextStop = findMatchedStopWord(nextHost, cfg);
+          if (nextStop) {
+            failReason = "stop-word";
+            failDetail = nextStop;
             throw new Error();
           }
           if (!cfg.skipBlockedRedirects && BLOCKED_REDIRECT_HOSTS.some((h) => nextUrl.toLowerCase().includes(h))) {
@@ -1133,13 +1418,22 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
         failDetail = String(html.length);
         throw new Error();
       }
+      if (!allowUnresolvedRedirect && cfg.minVisibleTextLength > 0 && lastVisibleChars < cfg.minVisibleTextLength) {
+        failReason = "low-text";
+        failDetail = String(lastVisibleChars);
+        throw new Error();
+      }
 
       const lower = html.toLowerCase();
       if (!allowUnresolvedRedirect && cfg.requireHtmlTag && !lower.includes("<html") && !lower.includes("<!doctype")) {
         failReason = "not-html";
         throw new Error();
       }
-      if (!cfg.skipParkedFilter && PARKED_PHRASES.some((p) => lower.includes(p))) {
+      if (
+        !cfg.skipParkedFilter &&
+        (PARKED_PHRASES.some((p) => lower.includes(p)) ||
+          cfg.customParkedPhrases.some((p) => lower.includes(p)))
+      ) {
         failReason = "parked";
         throw new Error();
       }
@@ -1155,10 +1449,21 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
         failReason = "nsfw";
         throw new Error();
       }
+      const htmlStop = findMatchedStopWord(lower, cfg);
+      if (htmlStop) {
+        failReason = "stop-word";
+        failDetail = htmlStop;
+        throw new Error();
+      }
 
-      const dest = settings.deepJump && !allowUnresolvedRedirect
-        ? await pickSubpage(res.url, html, link.signal, settings, visited, cfg)
-        : res.url;
+      let dest = res.url;
+      if (settings.deepJump && !allowUnresolvedRedirect) {
+        dest = await pickSubpage(res.url, html, link.signal, settings, visited, cfg);
+        if (!dest) {
+          failReason = "deep-miss";
+          throw new Error();
+        }
+      }
 
       if (!isUrlUnseen(dest, settings, visited)) {
         failReason = "visited";
@@ -1168,16 +1473,24 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
       if (settings.deepJump && dest !== res.url) {
         emitMonitor("probe-deep", { searchId, url, rootUrl: res.url, destUrl: dest });
       }
+      const elapsed = Date.now() - startedAt;
       emitMonitor("probe-ok", {
         searchId,
         url,
         destUrl: dest,
         host,
-        ms: Date.now() - startedAt,
+        ms: elapsed,
         bytes: html.length,
         cfChallenge: false
       });
-      return { url: dest, host, cfChallenge: false };
+      return {
+        url: dest,
+        host,
+        cfChallenge: false,
+        ms: elapsed,
+        bytes: html.length,
+        visibleChars: lastVisibleChars
+      };
     }
     failReason = "redirect-stub";
     throw new Error();
@@ -1187,14 +1500,24 @@ async function probeUrl(url, settings, banned, visited, batchSignal, timeoutMs, 
       else if (err?.name === "AbortError") failReason = "timeout";
       else failReason = "network";
     }
+    const elapsed = Date.now() - startedAt;
     emitMonitor("probe-fail", {
       searchId,
       url,
       reason: failReason,
       detail: failDetail,
-      ms: Date.now() - startedAt
+      ms: elapsed
     });
-    throw err;
+    const outErr = err instanceof Error ? err : new Error();
+    outErr.probeMeta = {
+      reason: failReason,
+      detail: failDetail,
+      finalUrl: lastFinalUrl,
+      ms: elapsed,
+      bytes: lastHtmlBytes,
+      visibleChars: lastVisibleChars
+    };
+    throw outErr;
   } finally {
     link.dispose();
   }
@@ -1208,6 +1531,10 @@ async function probeArchive(domain, settings, banned, visited, batchSignal, sear
   try {
     if (!isHostAllowed(host, settings, banned)) {
       failReason = "host-filtered";
+      throw new Error();
+    }
+    if (findMatchedStopWord(host, cfg)) {
+      failReason = "stop-word";
       throw new Error();
     }
 
@@ -1391,9 +1718,12 @@ function parseTileSanDomains(buf) {
   return domains;
 }
 
-async function getCtLogs(signal) {
+async function getCtLogs(signal, cfg) {
   const now = Date.now();
-  if (ctLogCache.logs && now < ctLogCache.expiresAt) return ctLogCache.logs;
+  const cacheMs = cfg.ctLogCacheMinutes * 60000;
+  if (cacheMs > 0 && ctLogCache.logs && now - ctLogCache.fetchedAt < cacheMs) {
+    return ctLogCache.logs;
+  }
 
   const fallback = [
     { type: "rfc6962", url: "https://ct.googleapis.com/logs/us1/argon2026h2" },
@@ -1401,7 +1731,7 @@ async function getCtLogs(signal) {
   ];
 
   try {
-    const json = await getJson("https://www.gstatic.com/ct/log_list/v3/log_list.json", signal, 3500);
+    const json = await getJson("https://www.gstatic.com/ct/log_list/v3/log_list.json", signal, cfg.ctListTimeoutMs);
     const list = [];
     for (const op of json.operators || []) {
       for (const log of op.logs || []) {
@@ -1417,32 +1747,46 @@ async function getCtLogs(signal) {
       }
     }
     if (list.length) {
-      ctLogCache.logs = list;
-      ctLogCache.expiresAt = now + 3600000;
+      if (cacheMs > 0) {
+        ctLogCache.logs = list;
+        ctLogCache.fetchedAt = now;
+      } else {
+        ctLogCache.logs = null;
+        ctLogCache.fetchedAt = 0;
+      }
       return list;
     }
   } catch {}
   return fallback;
 }
 
-async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg, activeKw = "") {
+async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg, activeKeywordGroups = []) {
   emitMonitor("ssl-logs-start", { searchId, region: settings.region });
-  const logs = shuffle(await getCtLogs(signal));
+  let logs = shuffle(await getCtLogs(signal, cfg));
+  if (cfg.sslLogType !== "all") {
+    const filtered = logs.filter((l) => l.type === cfg.sslLogType);
+    if (filtered.length) logs = filtered;
+  }
+
   const allowedTlds = cfg.customTlds.length > 0
     ? new Set(cfg.customTlds)
     : settings.region === "all" && !hasCustomRegionZones(settings)
       ? null
       : new Set(getRegionTlds(settings));
   const found = new Set();
-  const maxLogs = activeKw && !cfg.devActive ? Math.max(cfg.sslMaxLogs, 16) : cfg.sslMaxLogs;
-  const entriesPerLog = activeKw && !cfg.devActive ? Math.max(cfg.sslEntriesPerLog, 64) : cfg.sslEntriesPerLog;
+  const hasKw = activeKeywordGroups.length > 0;
+  const maxLogs = hasKw && !cfg.devActive ? Math.max(cfg.sslMaxLogs, 16) : cfg.sslMaxLogs;
+  const entriesPerLog = hasKw && !cfg.devActive ? Math.max(cfg.sslEntriesPerLog, 64) : cfg.sslEntriesPerLog;
   const targetCount = cfg.sslTargetCount;
 
   const tryAddDomain = (raw) => {
-    const clean = raw.toLowerCase().replace(/^\*\./, "").trim();
+    let clean = raw.toLowerCase().replace(/^\*\./, "").trim();
     if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(clean)) return false;
+    if (cfg.sslUseApexDomain) clean = toApexDomain(clean);
+    if (cfg.sslFilterInfraSubdomains && hasInfraSubdomain(clean)) return false;
+    if (cfg.sslMaxSubdomainDots > 0 && countDots(clean) > cfg.sslMaxSubdomainDots) return false;
     if (allowedTlds && !allowedTlds.has(clean.split(".").pop())) return false;
-    if (!canTryHost(normalizeHost(clean), settings, banned, visited, activeKw)) return false;
+    if (!canTryHost(normalizeHost(clean), settings, banned, visited, activeKeywordGroups, cfg)) return false;
     if (found.has(clean)) return false;
     found.add(clean);
     return true;
@@ -1481,7 +1825,7 @@ async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg, 
 
         const tileBytes = await fetchTileBytes(`${log.url}/${tilePath}`, signal, cfg.ctEntriesTimeoutMs);
         const tileDomains = shuffle(parseTileSanDomains(tileBytes));
-        const perTileCap = (allowedTlds || activeKw) ? Infinity : Math.max(5, Math.ceil(targetCount / 3));
+        const perTileCap = (allowedTlds || hasKw) ? Infinity : Math.max(5, Math.ceil(targetCount / 3));
         let added = 0;
 
         for (const raw of tileDomains) {
@@ -1539,9 +1883,10 @@ async function fetchCtDomains(settings, banned, visited, signal, searchId, cfg, 
   };
 
   const limit = Math.min(logs.length, maxLogs);
-  if (activeKw) {
-    for (let i = 0; i < limit && !signal.aborted && found.size < targetCount; i += 4) {
-      const batchLogs = logs.slice(i, Math.min(limit, i + 4));
+  const concurrency = cfg.sslLogConcurrency > 0 ? cfg.sslLogConcurrency : (hasKw ? 4 : 1);
+  if (concurrency > 1) {
+    for (let i = 0; i < limit && !signal.aborted && found.size < targetCount; i += concurrency) {
+      const batchLogs = logs.slice(i, Math.min(limit, i + concurrency));
       await Promise.all(batchLogs.map(queryOneLog));
     }
   } else {
@@ -1571,7 +1916,7 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
   maxMonitorHistory = cfg.monitorMaxHistory;
   const banned = new Set(settings.bannedDomains.map(normalizeHost));
   const visited = new Set(settings.visitedDomains.map((v) => (v.includes("://") ? normalizeUrl(v) : v)));
-  const activeKw = getActiveDomainKeyword(settings);
+  const activeKeywordGroups = getActiveDomainKeywords(settings);
 
   const sid = ++searchSeq;
   let checked = 0;
@@ -1593,7 +1938,9 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
   monitorState.kind = kind;
   monitorState.mode = settings.sourceMode;
   monitorState.region = regionLabel;
-  monitorState.keyword = settings.sourceMode === "ip" ? "" : activeKw;
+  monitorState.keyword = settings.sourceMode === "ip"
+    ? ""
+    : activeKeywordGroups.map((g) => g.join(" AND ")).join(", ");
   monitorState.randomness = settings.randomness;
   monitorState.batch = 0;
   monitorState.checked = 0;
@@ -1759,9 +2106,9 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
 
   try {
     if (settings.sourceMode === "ssl") {
-      const sslRounds = activeKw && !cfg.devActive ? Math.max(cfg.sslRounds, 4) : cfg.sslRounds;
+      const sslRounds = activeKeywordGroups.length && !cfg.devActive ? Math.max(cfg.sslRounds, 4) : cfg.sslRounds;
       for (let round = 0; round < sslRounds && !outerSignal.aborted; round++) {
-        const pool = await fetchCtDomains(settings, banned, visited, outerSignal, sid, cfg, activeKw);
+        const pool = await fetchCtDomains(settings, banned, visited, outerSignal, sid, cfg, activeKeywordGroups);
         if (!pool.length) {
           emitMonitor("ssl-pool-empty", { searchId: sid, round: round + 1 });
         }
@@ -1769,7 +2116,14 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
           const chunk = pool.slice(i, i + cfg.sslChunkSize);
           const winner = await raceBatch(chunk.length, (sig, batchWaitMs) => {
             const tMs = kind === "preload" ? batchWaitMs : cfg.probeTimeoutMs;
-            return chunk.map((d) => probeUrl(`https://${d}/`, settings, banned, visited, sig, tMs, sid, cfg));
+            const tasks = chunk.map((d) => probeUrl(`https://${d}/`, settings, banned, visited, sig, tMs, sid, cfg));
+            if (cfg.archiveForSsl && settings.timeMachine && cfg.archivePerBatch > 0) {
+              const archCfg = kind === "preload" ? { ...cfg, cdxTimeoutMs: batchWaitMs } : cfg;
+              for (const d of chunk.slice(0, cfg.archivePerBatch)) {
+                tasks.push(probeArchive(d, settings, banned, visited, sig, sid, archCfg));
+              }
+            }
+            return tasks;
           });
           if (winner) return winner;
         }
@@ -1785,7 +2139,7 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
         const ips = [];
         while (ips.length < cfg.ipBatchSize) {
           const ip = generatePublicIPv4();
-          if (canTryHost(ip, settings, banned, visited)) ips.push(ip);
+          if (canTryHost(ip, settings, banned, visited, [], cfg)) ips.push(ip);
         }
         const winner = await raceBatch(ips.length, (sig, batchWaitMs) => {
           const httpsMs = kind === "preload"
@@ -1822,8 +2176,8 @@ async function findSite(settings, outerSignal, kind = "jump", cfg = resolveRunti
     for (let i = 0; i < cfg.genMaxBatches && !outerSignal.aborted; i++) {
       const candidates = [];
       for (let guard = 0; candidates.length < cfg.genBatchSize && guard < cfg.genBatchSize * 12; guard++) {
-        const dom = generateDomain(settings, cfg, activeKw);
-        if (canTryHost(normalizeHost(dom), settings, banned, visited, activeKw)) {
+        const dom = generateDomain(settings, cfg, activeKeywordGroups);
+        if (canTryHost(normalizeHost(dom), settings, banned, visited, activeKeywordGroups, cfg)) {
           candidates.push(dom);
         }
       }
@@ -1904,6 +2258,10 @@ function stopSearch() {
     activePreloadFlush = null;
     stopped = true;
   }
+  for (const tc of activeTestCtrls) {
+    tc.abort();
+    stopped = true;
+  }
   if (stopped) {
     emitMonitor("search-stopped", {});
     broadcastMonitorState();
@@ -1920,11 +2278,34 @@ function startPreload() {
   preload.pending = (async () => {
     let hit = null;
     try {
-      const settings = await browser.storage.local.get(DEFAULTS);
+      let settings = await browser.storage.local.get(DEFAULTS);
       if (!settings.preloadEnabled || gen !== preload.gen) return null;
-      const cfg = resolveRuntimeCfg(settings);
+      cachedRetryUntilFound = Boolean(settings.retryUntilFound);
+      let cfg = resolveRuntimeCfg(settings);
+      maxMonitorHistory = cfg.monitorMaxHistory;
       emitMonitor("preload-start", {});
-      hit = await findSite(settings, ctrl.signal, "preload", cfg);
+
+      let attempt = 0;
+      while (!hit && !ctrl.signal.aborted && gen === preload.gen) {
+        if (attempt > 0) {
+          if (cfg.retryMaxAttempts > 0 && attempt >= cfg.retryMaxAttempts) break;
+          emitMonitor("search-retry", { attempt: attempt + 1 });
+          if (cfg.retryDelayMs > 0) {
+            const ok = await waitAbortable(ctrl.signal, cfg.retryDelayMs);
+            if (!ok || gen !== preload.gen) break;
+          }
+          settings = await browser.storage.local.get(DEFAULTS);
+          cachedRetryUntilFound = Boolean(settings.retryUntilFound);
+          if (!settings.preloadEnabled || !settings.retryUntilFound || jumping || gen !== preload.gen) break;
+          cfg = resolveRuntimeCfg(settings);
+          maxMonitorHistory = cfg.monitorMaxHistory;
+        }
+        attempt++;
+        hit = await findSite(settings, ctrl.signal, "preload", cfg);
+        if (!hit && (!settings.retryUntilFound || !cachedRetryUntilFound || jumping)) break;
+        if (!hit && cfg.retryMaxAttempts > 0 && attempt >= cfg.retryMaxAttempts) break;
+      }
+
       if (gen === preload.gen && hit) {
         preload.ready = hit;
         emitMonitor("preload-ready", { url: hit.url, host: hit.host, cfChallenge: Boolean(hit.cfChallenge) });
@@ -1989,8 +2370,8 @@ async function openAndRecord(result, tab, settings, cfg) {
     host: result.host || extractTargetHost(url),
     tabId: targetTabId
   });
-  if (nextHistory.length > 100) {
-    nextHistory.splice(0, nextHistory.length - 100);
+  if (nextHistory.length > cfg.jumpHistoryLimit) {
+    nextHistory.splice(0, nextHistory.length - cfg.jumpHistoryLimit);
   }
   patch.jumpHistory = nextHistory;
 
@@ -2127,9 +2508,12 @@ async function performJump(tab) {
     let attempt = 0;
     while (!result && !ctrl.signal.aborted) {
       if (attempt > 0) {
+        if (cfg.retryMaxAttempts > 0 && attempt >= cfg.retryMaxAttempts) break;
         emitMonitor("search-retry", { attempt: attempt + 1 });
-        const ok = await waitAbortable(ctrl.signal, 400);
-        if (!ok) break;
+        if (cfg.retryDelayMs > 0) {
+          const ok = await waitAbortable(ctrl.signal, cfg.retryDelayMs);
+          if (!ok) break;
+        }
         settings = await browser.storage.local.get(DEFAULTS);
         activeJumpRetry = Boolean(settings.retryUntilFound);
         cachedRetryUntilFound = activeJumpRetry;
@@ -2140,6 +2524,7 @@ async function performJump(tab) {
       attempt++;
       result = await findSite(settings, ctrl.signal, "jump", cfg);
       if (!result && !settings.retryUntilFound) break;
+      if (!result && cfg.retryMaxAttempts > 0 && attempt >= cfg.retryMaxAttempts) break;
     }
 
     if (ctrl.signal.aborted) {
@@ -2170,13 +2555,102 @@ async function performJump(tab) {
   }
 }
 
+browser.runtime.onMessage.addListener((msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "dev-clear-ct-cache") {
+    ctLogCache.logs = null;
+    ctLogCache.fetchedAt = 0;
+    return Promise.resolve({ ok: true });
+  }
+  if (msg.type === "dev-test-probe") {
+    return (async () => {
+      let target = String(msg.url || "").trim();
+      if (!target) return { ok: false, reason: "invalid-url", detail: "", ms: 0, bytes: 0, visibleChars: 0 };
+      if (!/^https?:\/\//i.test(target)) target = `https://${target}`;
+      try {
+        const u = new URL(target);
+        if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error();
+        target = u.href;
+      } catch {
+        return { ok: false, reason: "invalid-url", detail: "", ms: 0, bytes: 0, visibleChars: 0 };
+      }
+
+      const settings = await browser.storage.local.get(DEFAULTS);
+      if (msg.devOptions && typeof msg.devOptions === "object") {
+        settings.devOptions = msg.devOptions;
+      }
+      const cfg = resolveRuntimeCfg(settings);
+      maxMonitorHistory = cfg.monitorMaxHistory;
+      const banned = new Set(settings.bannedDomains.map(normalizeHost));
+      const ctrl = new AbortController();
+      activeTestCtrls.add(ctrl);
+      const sid = ++searchSeq;
+      const ownsMonitorState = !monitorState.active && !jumping && !preload.pending;
+      if (ownsMonitorState) {
+        monitorState.active = true;
+        monitorState.searchId = sid;
+        monitorState.kind = "test";
+      }
+      emitMonitor("test-start", { searchId: sid, url: target });
+      const startedAt = Date.now();
+      try {
+        const hit = await probeUrl(
+          target,
+          settings,
+          banned,
+          new Set(),
+          ctrl.signal,
+          cfg.probeTimeoutMs,
+          sid,
+          cfg
+        );
+        return {
+          ok: true,
+          finalUrl: hit.url,
+          host: hit.host,
+          cfChallenge: Boolean(hit.cfChallenge),
+          ms: hit.ms ?? (Date.now() - startedAt),
+          bytes: hit.bytes ?? 0,
+          visibleChars: hit.visibleChars ?? 0
+        };
+      } catch (err) {
+        const meta = err?.probeMeta || {};
+        return {
+          ok: false,
+          finalUrl: meta.finalUrl || target,
+          reason: meta.reason || "network",
+          detail: meta.detail || "",
+          ms: meta.ms ?? (Date.now() - startedAt),
+          bytes: meta.bytes ?? 0,
+          visibleChars: meta.visibleChars ?? 0
+        };
+      } finally {
+        activeTestCtrls.delete(ctrl);
+        if (ownsMonitorState && monitorState.searchId === sid) {
+          monitorState.active = false;
+        }
+        broadcastMonitorState();
+      }
+    })();
+  }
+});
+
 browser.storage.local.get({ retryUntilFound: false }).then((d) => {
   cachedRetryUntilFound = Boolean(d.retryUntilFound);
 });
 
 browser.storage.onChanged.addListener((changes) => {
   const keys = Object.keys(changes);
-  if (keys.some((k) => PRELOAD_RESET_KEYS.has(k))) invalidatePreload(false);
+  if (keys.some((k) => PRELOAD_RESET_KEYS.has(k))) {
+    invalidatePreload(false);
+    browser.storage.local.get(DEFAULTS).then((settings) => {
+      if (!settings.devMode || !settings.preloadEnabled || jumping) return;
+      const cfg = resolveRuntimeCfg(settings);
+      if (cfg.preloadOnSettingsChange) {
+        schedulePreload(cfg.preloadDelayMs);
+      }
+    }).catch(() => {});
+  }
   if ("uiLang" in changes || "customLocale" in changes) syncMenus(false);
   if ("retryUntilFound" in changes) {
     cachedRetryUntilFound = Boolean(changes.retryUntilFound.newValue);
