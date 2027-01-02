@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Random Web Jumper",
-  "version": "3.6",
+  "version": "3.6.2",
   "description": "Jump to a random website in one click.",
   "icons": {
     "48": "icon.svg",

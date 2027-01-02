@@ -543,6 +543,213 @@
     .status-bar.error { background: var(--toast-err-bg); color: var(--toast-err-text); }
     .muted { color: var(--muted-dim); font-size: 0.85rem; }
     .hidden { display: none !important; }
+
+    .neko-ban-wrap {
+      position: relative;
+      display: flex;
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+
+    .neko-ban-wrap input {
+      width: 100%;
+      flex: 1 1 auto;
+    }
+
+    .neko-ban-mirror {
+      position: absolute;
+      top: 0;
+      left: 0;
+      visibility: hidden;
+      pointer-events: none;
+      white-space: pre;
+    }
+
+    button.neko-tilde {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      border-radius: 0;
+      color: #aae5a4;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      z-index: 2;
+      transition: color 0.15s, text-shadow 0.15s, transform 0.15s;
+      animation: nekoTildePulse 1.4s ease-in-out infinite;
+    }
+
+    button.neko-tilde:hover {
+      background: transparent;
+      color: #ecfdf5;
+      text-shadow: 0 0 10px rgba(170, 229, 164, 0.85);
+      transform: translateY(-52%) scale(1.22);
+    }
+
+    @keyframes nekoTildePulse {
+      0%, 100% { opacity: 0.78; }
+      50% { opacity: 1; text-shadow: 0 0 7px rgba(170, 229, 164, 0.65); }
+    }
+
+    .neko-stats-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .neko-ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    button.neko-btn {
+      padding: 7px 10px;
+      font-size: 0.84rem;
+      border-radius: 8px;
+      line-height: 1.2;
+    }
+
+    button.neko-btn.is-on {
+      border-color: #5fa868;
+      background: #162d1c;
+      color: #bbf7d0;
+    }
+
+    button.neko-btn-remove {
+      padding: 6px 10px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      line-height: 1.1;
+    }
+
+    .neko-stat-box-active .stat-num {
+      display: none !important;
+    }
+
+    .neko-stat-box-active {
+      min-width: 0;
+    }
+
+    .neko-digits {
+      --neko-hop-y: -13px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      flex-wrap: nowrap;
+      gap: 1px;
+      min-width: 0;
+      overflow: hidden;
+      padding-top: 16px;
+      margin-top: -12px;
+    }
+
+    .neko-digit-wrap {
+      display: inline-flex;
+      align-items: flex-end;
+      justify-content: center;
+      flex: 0 1 auto;
+      min-width: 0;
+      will-change: transform, opacity;
+    }
+
+    .neko-digit-wrap.neko-enter {
+      animation: nekoSlideUp 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .neko-digit-img {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      max-height: 84px;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-drag: none;
+      transform-origin: bottom center;
+    }
+
+    .neko-digit-img.neko-hop {
+      animation: nekoHop 0.44s cubic-bezier(0.3, 0.8, 0.35, 1) both;
+    }
+
+    @keyframes nekoSlideUp {
+      from {
+        transform: translateY(105%);
+        opacity: 0;
+      }
+      to {
+        transform: translateY(0);
+        opacity: 1;
+      }
+    }
+
+    @keyframes nekoHop {
+      0%   { transform: translateY(0) scale(1, 1); }
+      18%  { transform: translateY(3px) scale(1.07, 0.91); }
+      50%  { transform: translateY(var(--neko-hop-y)) scale(0.95, 1.06); }
+      78%  { transform: translateY(2px) scale(1.04, 0.95); }
+      100% { transform: translateY(0) scale(1, 1); }
+    }
+
+    .card.neko-mode-original {
+      background: linear-gradient(180deg, #142018 0%, #0e1611 100%);
+      border-color: #2f5738;
+      box-shadow: 0 0 0 1px rgba(170, 229, 164, 0.08), inset 0 1px 0 rgba(170, 229, 164, 0.12);
+      transition: background 0.25s ease, border-color 0.25s ease;
+    }
+
+    .card.neko-mode-original h2 {
+      color: #aae5a4;
+    }
+
+    .card.neko-mode-original .stats-grid {
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+
+    @media (max-width: 520px) {
+      .card.neko-mode-original .stats-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card.neko-mode-original .stat-box {
+      background: #0b120d;
+      border: 1px solid #24422b;
+      border-radius: 12px;
+      padding: 12px 10px 10px;
+    }
+
+    .card.neko-mode-original .neko-digits {
+      border-bottom: 2px solid #2c5235;
+      padding-bottom: 0;
+      margin-bottom: 8px;
+    }
+
+    .card.neko-mode-original .stat-label {
+      color: #a7d8a8;
+      font-size: 0.82rem;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+    }
+
+    .card.neko-mode-kyun .neko-digits {
+      --neko-hop-y: -9px;
+      gap: 0;
+      padding-top: 12px;
+      margin-top: -8px;
+    }
+
+    .card.neko-mode-kyun .neko-digit-img {
+      max-height: 44px;
+    }
   </style>
 </head>
 <body>

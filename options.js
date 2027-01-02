@@ -151,6 +151,13 @@ const DEV_CHECKBOX_KEYS = [
 
 const DEV_TEXT_KEYS = ["customTlds"];
 
+const NEKO_STORAGE_KEY = "rwj_neko_easter_egg";
+const NEKO_STAT_IDS = ["statChecked", "statFound", "statJumps", "statStreak"];
+const NEKO_THEMES = {
+  original: { dir: "assets/neko/original", ext: "gif" },
+  kyun: { dir: "assets/neko/kyun", ext: "gif" }
+};
+
 const $ = (id) => document.getElementById(id);
 
 let strings = {};
@@ -159,6 +166,29 @@ let baseEnLocale = null;
 let toastTimer = null;
 let keywordSaveTimer = null;
 let regionZonesState = {};
+
+const nekoState = {
+  unlocked: false,
+  miniUnlocked: false,
+  active: false,
+  mode: "original"
+};
+let nekoRawStats = {
+  statChecked: 0,
+  statFound: 0,
+  statJumps: 0,
+  statStreak: 0
+};
+const nekoLastDigits = new Map();
+let nekoUiBuilt = false;
+let nekoStatsCard = null;
+let nekoStatPairs = [];
+let nekoCtrlGroup = null;
+let nekoToggleBtn = null;
+let nekoModeBtn = null;
+let nekoRemoveBtn = null;
+let nekoMirror = null;
+let nekoTildeBtn = null;
 
 function showToast(text, isError = false) {
   const bar = $("statusBar");
@@ -376,6 +406,287 @@ function renderBanList(domains) {
   list.appendChild(frag);
 }
 
+async function loadNekoState() {
+  try {
+    const res = await browser.storage.local.get(NEKO_STORAGE_KEY);
+    const saved = res && res[NEKO_STORAGE_KEY];
+    if (saved && typeof saved === "object") {
+      nekoState.unlocked = Boolean(saved.unlocked);
+      nekoState.miniUnlocked = Boolean(saved.miniUnlocked);
+      nekoState.active = nekoState.unlocked && Boolean(saved.active);
+      nekoState.mode = saved.mode === "kyun" && nekoState.miniUnlocked ? "kyun" : "original";
+    }
+  } catch {}
+}
+
+async function saveNekoState() {
+  try {
+    await browser.storage.local.set({
+      [NEKO_STORAGE_KEY]: {
+        unlocked: nekoState.unlocked,
+        miniUnlocked: nekoState.miniUnlocked,
+        active: nekoState.active,
+        mode: nekoState.mode
+      }
+    });
+  } catch {}
+}
+
+function triggerNekoHop(img) {
+  img.classList.remove("neko-hop");
+  void img.offsetWidth;
+  img.classList.add("neko-hop");
+}
+
+function renderNekoStat(pair, forceAnimate) {
+  if (!nekoState.active) return;
+
+  const digits = String(nekoRawStats[pair.id] ?? 0);
+  const prevKey = `${nekoState.mode}:${digits}`;
+  if (!forceAnimate && nekoLastDigits.get(pair.id) === prevKey) return;
+  nekoLastDigits.set(pair.id, prevKey);
+
+  const theme = NEKO_THEMES[nekoState.mode] || NEKO_THEMES.original;
+  const frag = document.createDocumentFragment();
+
+  for (let i = 0; i < digits.length; i++) {
+    const ch = digits[i];
+    const wrap = document.createElement("span");
+    wrap.className = "neko-digit-wrap neko-enter";
+    wrap.style.animationDelay = `${Math.min(i * 45, 360)}ms`;
+
+    const img = document.createElement("img");
+    img.className = "neko-digit-img";
+    img.src = `${theme.dir}/${ch}.${theme.ext}`;
+    img.alt = ch;
+    img.draggable = false;
+
+    img.addEventListener("click", () => triggerNekoHop(img));
+    img.addEventListener("animationend", (e) => {
+      if (e.animationName === "nekoHop") {
+        img.classList.remove("neko-hop");
+      }
+    });
+
+    wrap.appendChild(img);
+    frag.appendChild(wrap);
+  }
+
+  pair.holder.textContent = "";
+  pair.holder.appendChild(frag);
+}
+
+function renderAllNekoStats(forceAnimate) {
+  if (!nekoUiBuilt || !nekoState.unlocked || !nekoState.active) return;
+  for (const pair of nekoStatPairs) {
+    renderNekoStat(pair, forceAnimate);
+  }
+}
+
+function updateNekoControlsUI() {
+  if (!nekoUiBuilt) return;
+  nekoCtrlGroup.classList.toggle("hidden", !nekoState.unlocked);
+  if (!nekoState.unlocked) return;
+
+  nekoToggleBtn.textContent = nekoState.active ? "🐾 On" : "🐾 Off";
+  nekoToggleBtn.classList.toggle("is-on", nekoState.active);
+  nekoToggleBtn.title = "Show / hide";
+
+  nekoModeBtn.classList.toggle("hidden", !nekoState.miniUnlocked);
+  if (nekoState.miniUnlocked) {
+    nekoModeBtn.textContent = nekoState.mode === "kyun" ? "Mini" : "Original";
+    nekoModeBtn.title = "Switch mode (Original / Mini)";
+  }
+
+  nekoRemoveBtn.title = "Disable completely";
+}
+
+function applyNekoMode(forceAnimate = false) {
+  if (!nekoUiBuilt) return;
+  const isActive = nekoState.unlocked && nekoState.active;
+  const isOriginal = isActive && nekoState.mode === "original";
+  const isMini = isActive && nekoState.mode === "kyun";
+
+  nekoStatsCard.classList.toggle("neko-mode-original", isOriginal);
+  nekoStatsCard.classList.toggle("neko-mode-kyun", isMini);
+
+  for (const pair of nekoStatPairs) {
+    pair.box.classList.toggle("neko-stat-box-active", isActive);
+    pair.holder.classList.toggle("hidden", !isActive);
+  }
+
+  if (isActive) {
+    renderAllNekoStats(forceAnimate);
+  } else {
+    nekoLastDigits.clear();
+  }
+  updateNekoControlsUI();
+}
+
+function getNekoSecretMatch() {
+  if (!$("uncensored").checked) return null;
+  const val = $("banInput").value.toLowerCase();
+  if (val === "neko" || val === "nya" || val === "nyan") return "original";
+  if (nekoState.unlocked && val === "mini-chan") return "kyun";
+  return null;
+}
+
+function positionNekoTilde() {
+  const banInput = $("banInput");
+  const cs = getComputedStyle(banInput);
+  nekoMirror.style.fontFamily = cs.fontFamily;
+  nekoMirror.style.fontSize = cs.fontSize;
+  nekoMirror.style.fontWeight = cs.fontWeight;
+  nekoMirror.style.fontStyle = cs.fontStyle;
+  nekoMirror.style.letterSpacing = cs.letterSpacing;
+  nekoMirror.style.textTransform = cs.textTransform;
+  nekoMirror.textContent = banInput.value;
+
+  nekoTildeBtn.style.fontFamily = cs.fontFamily;
+  nekoTildeBtn.style.fontSize = cs.fontSize;
+
+  const borderLeft = parseFloat(cs.borderLeftWidth) || 0;
+  const paddingLeft = parseFloat(cs.paddingLeft) || 0;
+  const textWidth = nekoMirror.getBoundingClientRect().width;
+  const rawLeft = borderLeft + paddingLeft + textWidth - banInput.scrollLeft;
+  const maxLeft = borderLeft + banInput.clientWidth - 16;
+
+  nekoTildeBtn.style.left = `${Math.max(borderLeft + paddingLeft, Math.min(rawLeft, maxLeft))}px`;
+}
+
+function updateNekoTilde() {
+  if (!nekoUiBuilt) return;
+  const match = getNekoSecretMatch();
+  if (!match) {
+    nekoTildeBtn.classList.add("hidden");
+    return;
+  }
+  nekoTildeBtn.classList.remove("hidden");
+  positionNekoTilde();
+}
+
+function setupNekoUI() {
+  if (nekoUiBuilt) return;
+  nekoUiBuilt = true;
+
+  nekoStatsCard = $("statChecked").closest(".card");
+  const resetStatsBtn = $("resetStatsBtn");
+
+  const actionsRow = document.createElement("div");
+  actionsRow.className = "neko-stats-actions";
+  resetStatsBtn.parentNode.insertBefore(actionsRow, resetStatsBtn);
+  actionsRow.appendChild(resetStatsBtn);
+
+  nekoCtrlGroup = document.createElement("div");
+  nekoCtrlGroup.className = "neko-ctrl-group hidden";
+
+  nekoToggleBtn = document.createElement("button");
+  nekoToggleBtn.type = "button";
+  nekoToggleBtn.className = "neko-btn";
+
+  nekoModeBtn = document.createElement("button");
+  nekoModeBtn.type = "button";
+  nekoModeBtn.className = "neko-btn hidden";
+
+  nekoRemoveBtn = document.createElement("button");
+  nekoRemoveBtn.type = "button";
+  nekoRemoveBtn.className = "danger neko-btn-remove";
+  nekoRemoveBtn.textContent = "×";
+
+  nekoCtrlGroup.append(nekoToggleBtn, nekoModeBtn, nekoRemoveBtn);
+  actionsRow.appendChild(nekoCtrlGroup);
+
+  nekoStatPairs = NEKO_STAT_IDS.map((id) => {
+    const numEl = $(id);
+    const box = numEl.closest(".stat-box");
+    const holder = document.createElement("div");
+    holder.className = "neko-digits hidden";
+    holder.setAttribute("aria-hidden", "true");
+    numEl.parentNode.insertBefore(holder, numEl.nextSibling);
+    return { id, numEl, box, holder };
+  });
+
+  nekoToggleBtn.addEventListener("click", () => {
+    nekoState.active = !nekoState.active;
+    saveNekoState();
+    applyNekoMode(true);
+  });
+
+  nekoModeBtn.addEventListener("click", () => {
+    if (!nekoState.miniUnlocked) return;
+    nekoState.mode = nekoState.mode === "kyun" ? "original" : "kyun";
+    nekoState.active = true;
+    saveNekoState();
+    applyNekoMode(true);
+  });
+
+  nekoRemoveBtn.addEventListener("click", () => {
+    nekoState.unlocked = false;
+    nekoState.miniUnlocked = false;
+    nekoState.active = false;
+    nekoState.mode = "original";
+    nekoLastDigits.clear();
+    saveNekoState();
+    applyNekoMode(false);
+    updateNekoTilde();
+  });
+
+  const banInput = $("banInput");
+  const banWrap = document.createElement("div");
+  banWrap.className = "neko-ban-wrap";
+  banInput.parentNode.insertBefore(banWrap, banInput);
+  banWrap.appendChild(banInput);
+
+  nekoMirror = document.createElement("span");
+  nekoMirror.className = "neko-ban-mirror";
+  nekoMirror.setAttribute("aria-hidden", "true");
+
+  nekoTildeBtn = document.createElement("button");
+  nekoTildeBtn.type = "button";
+  nekoTildeBtn.className = "neko-tilde hidden";
+  nekoTildeBtn.textContent = "~";
+  nekoTildeBtn.tabIndex = -1;
+
+  banWrap.append(nekoMirror, nekoTildeBtn);
+
+  nekoTildeBtn.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+  });
+
+  nekoTildeBtn.addEventListener("click", () => {
+    const match = getNekoSecretMatch();
+    if (!match) {
+      nekoTildeBtn.classList.add("hidden");
+      return;
+    }
+
+    if (match === "original") {
+      nekoState.unlocked = true;
+      nekoState.active = true;
+      nekoState.mode = "original";
+      showToast("Nya~");
+    } else if (match === "kyun") {
+      nekoState.miniUnlocked = true;
+      nekoState.active = true;
+      nekoState.mode = "kyun";
+      showToast("Mini-chan~");
+    }
+
+    banInput.value = "";
+    nekoTildeBtn.classList.add("hidden");
+    saveNekoState();
+    applyNekoMode(true);
+  });
+
+  banInput.addEventListener("input", updateNekoTilde);
+  banInput.addEventListener("scroll", () => {
+    if (!nekoTildeBtn.classList.contains("hidden")) positionNekoTilde();
+  });
+  window.addEventListener("resize", () => {
+    if (!nekoTildeBtn.classList.contains("hidden")) positionNekoTilde();
+  });
+}
+
 function renderStats(stats, visitedDomains) {
   const s = { ...STATS_DEFAULTS, ...stats };
   $("statChecked").textContent = s.totalChecked.toLocaleString();
@@ -383,6 +694,14 @@ function renderStats(stats, visitedDomains) {
   $("statJumps").textContent = s.totalJumps.toLocaleString();
   $("statStreak").textContent = s.maxMissStreak.toLocaleString();
   $("visitedCount").textContent = (visitedDomains || []).length.toLocaleString();
+
+  nekoRawStats = {
+    statChecked: Math.max(0, Math.floor(Number(s.totalChecked) || 0)),
+    statFound: Math.max(0, Math.floor(Number(s.totalFound) || 0)),
+    statJumps: Math.max(0, Math.floor(Number(s.totalJumps) || 0)),
+    statStreak: Math.max(0, Math.floor(Number(s.maxMissStreak) || 0))
+  };
+  renderAllNekoStats(false);
 }
 
 async function refreshLocaleUI(uiLang, customLocale) {
@@ -401,6 +720,9 @@ async function init() {
   } catch {
     languages = { en: "English" };
   }
+
+  setupNekoUI();
+  await loadNekoState();
 
   const data = await browser.storage.local.get(DEFAULTS);
   await loadTranslations(data.uiLang, data.customLocale);
@@ -428,6 +750,8 @@ async function init() {
   renderLangControls(data.uiLang, Boolean(data.customLocale));
   applyTranslations();
   renderStats(data.stats, data.visitedDomains);
+  applyNekoMode(true);
+  updateNekoTilde();
   renderBanList(data.bannedDomains);
 }
 
@@ -452,6 +776,7 @@ async function saveSettings() {
 
   $("devCard").classList.toggle("hidden", !payload.devMode);
   updateKeywordUI();
+  updateNekoTilde();
 
   await browser.storage.local.set(payload);
   showToast(strings.msgSaved || "Saved");
@@ -468,6 +793,7 @@ async function addManualBan() {
     await browser.storage.local.set({ bannedDomains });
   }
   $("banInput").value = "";
+  updateNekoTilde();
   showToast(`${strings.msgBanned || "Banned:"} ${host}`);
 }
 
